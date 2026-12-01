@@ -1,0 +1,53 @@
+"""Exercise the mixer widgets without a desktop or sound server."""
+
+import unittest
+from unittest.mock import Mock
+
+from PySide6.QtWidgets import QApplication
+
+import mixer_audio
+from mixer import Mixer, StreamRow
+from routing import Node, PLAYBACK, SINK
+
+
+class MixerChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.app_node = Node(1, 11, PLAYBACK, "Browser")
+        self.speakers = Node(2, 22, SINK, "Speakers")
+        self.headset = Node(3, 33, SINK, "Headset")
+
+    def test_controls_dispatch_for_the_selected_stream(self):
+        dispatch = Mock()
+        row = StreamRow(self.app_node, dispatch)
+        row.update_state(mixer_audio.Playback(self.app_node, frozenset({2}), 42), (self.speakers, self.headset))
+        self.assertEqual(row.output.currentText(), "Speakers")
+        self.assertEqual(row.slider.value(), 42)
+        dispatch.assert_not_called()
+
+        row.mute.click()
+        self.assertEqual(dispatch.call_args.args[0].args, (self.app_node, True))
+        row.slider.setValue(72)
+        row.send_volume()
+        self.assertEqual(dispatch.call_args.args[0].args, (self.app_node, 72))
+        row.output.activated.emit(2)
+        self.assertEqual(dispatch.call_args.args[0].args, (self.app_node, self.headset))
+
+    def test_mixer_updates_existing_widgets_and_removes_gone_streams(self):
+        window = Mixer(self.app)
+        window.render_rows((self.speakers,), [mixer_audio.Playback(self.app_node, frozenset({2}), 20)])
+        row = window.rows[self.app_node]
+        window.render_rows((self.headset,), [mixer_audio.Playback(self.app_node, frozenset({3}), 50, True)])
+        self.assertIs(window.rows[self.app_node], row)
+        self.assertEqual(row.output.currentText(), "Headset")
+        self.assertEqual(row.slider.value(), 50)
+        self.assertEqual(row.mute.text(), "Unmute")
+        window.render_rows((), [])
+        self.assertEqual(window.rows, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

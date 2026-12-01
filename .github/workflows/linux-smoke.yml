@@ -18,10 +18,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pipewire-bin pipewire-pulse wireplumber pulseaudio-utils dbus-daemon
+            pipewire-bin pipewire-pulse wireplumber pulseaudio-utils dbus-daemon python3-pyside6.qtwidgets
           pipewire --version
           wireplumber --version
       - name: Run unit tests
         run: python3 -m unittest -v
-      - name: Verify routing with live PipeWire
+      - name: Exercise mixer widgets offscreen
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: /usr/bin/python3 -m unittest -v check_mixer
+      - name: Verify routing, volume, and mute with live PipeWire
         run: dbus-run-session -- python3 smoke_pipewire.py

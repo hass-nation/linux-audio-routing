@@ -1,4 +1,21 @@
-# Linux audio routing prototype
+# Linux audio mixer
+
+The Qt 6 mixer shows running playback streams, lets you change their volume or mute state, and routes individual streams to another output. It refreshes while open as apps, audio devices, and volume settings change.
+
+## Open the mixer
+
+Install PySide6 and the PipeWire and WirePlumber command-line tools. On Ubuntu 26.04:
+
+```sh
+sudo apt install python3-pyside6.qtwidgets pipewire-bin wireplumber
+/usr/bin/python3 mixer.py
+```
+
+On other distros, use the distro's PySide6 bindings or install `PySide6` in a Python virtual environment. Run the mixer with that interpreter. The system commands `pw-dump`, `pw-metadata`, and `wpctl` must be on `PATH`.
+
+On KDE Plasma, click the tray icon to show or hide the window. Use its menu to quit. The window works on its own when a tray is unavailable. Apps with several playback streams can appear more than once. Volume sliders set 0-100%, and the label can display higher values set by another app.
+
+## Routing CLI
 
 This command-line prototype lists playback streams and outputs and moves one stream at a time. It uses Python 3.10 or newer and the `pw-dump` and `pw-metadata` tools. Run it as your regular user inside a Linux desktop session running PipeWire and WirePlumber.
 
@@ -26,7 +43,7 @@ Install PipeWire, WirePlumber, PipeWire's PulseAudio compatibility service, `pac
 dbus-run-session -- python3 smoke_pipewire.py
 ```
 
-The smoke test starts a private PipeWire session with two virtual outputs and two silent playback streams. It moves one stream to the second output and back, checking after each move that both the other stream and the default output stay put. The private session is cleaned up when the test exits. Physical audio hardware and a running desktop are unnecessary for this test.
+The smoke test starts a private PipeWire session with two virtual outputs and two silent playback streams. It verifies that volume and mute affect only the selected stream, then moves that stream to the second output and back. After each move it checks that the other stream and default output stay put. GitHub Actions also exercises the Qt widgets offscreen with `QT_QPA_PLATFORM=offscreen python3 -m unittest -v check_mixer`. Physical audio hardware and a running desktop are unnecessary for these tests.
 
 ## Manual desktop check
 

@@ -70,13 +70,13 @@ class Graph:
         return node
 
 
-def run(*command: str, timeout: float = 5.0) -> str:
+def run(*command: str, timeout: float = 5.0, env=None) -> str:
     try:
         result = subprocess.run(
-            command, check=True, capture_output=True, encoding="utf-8", timeout=timeout
+            command, check=True, capture_output=True, encoding="utf-8", timeout=timeout, env=env
         )
     except FileNotFoundError as exc:
-        raise RoutingError(f"{command[0]} is missing. Install the PipeWire command-line tools.") from exc
+        raise RoutingError(f"{command[0]} is missing. Check the required packages in the README.") from exc
     except subprocess.TimeoutExpired as exc:
         raise RoutingError(f"{command[0]} timed out. Check your PipeWire session.") from exc
     except subprocess.CalledProcessError as exc:
@@ -89,10 +89,14 @@ def read_graph(timeout: float = 5.0) -> Graph:
     return Graph.parse(run("pw-dump", timeout=timeout))
 
 
-def move(stream_id: int, sink_id: int) -> str:
+def move(stream_id: int, sink_id: int, *, stream_serial=None, sink_serial=None) -> str:
     before = read_graph()
     stream = before.require_node(stream_id, PLAYBACK, "playback stream")
     sink = before.require_node(sink_id, SINK, "audio output")
+    if stream_serial is not None and stream.serial != stream_serial:
+        raise RoutingError("The playback stream changed. Select it again from the refreshed list.")
+    if sink_serial is not None and sink.serial != sink_serial:
+        raise RoutingError("The audio output changed. Select it again from the refreshed list.")
     if before.connections.get(stream_id) == {sink_id}:
         return f"{stream.label} is already routed to {sink.label}."
 

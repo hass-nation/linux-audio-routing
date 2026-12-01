@@ -10,6 +10,7 @@ import tempfile
 import time
 import wave
 
+import mixer_audio
 import routing
 
 
@@ -96,6 +97,16 @@ def smoke(root):
             return None
 
         speaker, headset, first, second = wait_for(initial_routes, "both streams on the first output")
+        second_level = mixer_audio.volume_status(second.id)
+        mixer_audio.set_volume(first, 37)
+        mixer_audio.set_mute(first, True)
+        wait_for(lambda: mixer_audio.volume_status(first.id) == (37, True), "the first stream at 37% and muted")
+        mixer_audio.set_mute(first, False)
+        wait_for(lambda: mixer_audio.volume_status(first.id) == (37, False), "the first stream unmuted")
+        if mixer_audio.volume_status(second.id) != second_level:
+            raise routing.RoutingError("The second stream's volume or mute state changed.")
+        print("PASS: volume and mute changed only for the selected stream.")
+
         default = routing.run("pactl", "get-default-sink").strip()
         cli = Path(__file__).with_name("routing.py")
         for target in (headset, speaker):
