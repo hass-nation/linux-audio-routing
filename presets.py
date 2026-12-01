@@ -110,3 +110,47 @@ def apply(preset):
         for error in failures:
             messages.append(f"{row.app_label}: {error}")
     return "\n".join(messages)
+
+
+class AutoRouter:
+    """Apply each assignment once per stream and connected output instance."""
+
+    def __init__(self):
+        self.policy = None
+        self.seen = set()
+
+    def scan(self, preset, policy):
+        if policy is not self.policy:
+            self.policy = policy
+            self.seen.clear()
+        if policy.is_set():
+            return ""
+
+        try:
+            graph = routing.read_graph()
+        except routing.RoutingError:
+            self.seen.clear()
+            raise
+
+        previous, self.seen = self.seen, set()
+        messages = []
+        for assignment in preset.assignments:
+            outputs = [node for node in graph.nodes.values()
+                       if node.media_class == routing.SINK and node.key == assignment.output_key]
+            if len(outputs) != 1:
+                continue
+            output = outputs[0]
+            for stream in graph.nodes.values():
+                if stream.media_class != routing.PLAYBACK or stream.key != assignment.app_key:
+                    continue
+                if policy.is_set():
+                    return ""
+                pair = (stream.id, stream.serial, output.id, output.serial)
+                self.seen.add(pair)
+                if pair in previous or graph.connections.get(stream.id) == {output.id}:
+                    continue
+                try:
+                    messages.append(mixer_audio.move(stream, output))
+                except routing.RoutingError as exc:
+                    messages.append(f"{assignment.app_label}: {exc}")
+        return "\n".join(messages)

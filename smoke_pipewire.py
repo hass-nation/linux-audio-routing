@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import time
 import wave
 
@@ -142,6 +143,18 @@ def smoke(root):
         print("PASS: the preset survived reload, moved the eligible stream, and reported skipped routes.")
         if os.environ.get("AUDIO_ROUTING_DEMO_DIR"):
             capture(store, "after", report)
+
+        # The same watcher used by the mixer should act once and permit a manual override.
+        mixer_audio.move(first, speaker)
+        watcher, policy = presets.AutoRouter(), Event()
+        watcher.scan(preset, policy)
+        if routing.read_graph().connections.get(first.id) != {headset.id}:
+            raise routing.RoutingError("Automatic routing did not move the eligible stream.")
+        mixer_audio.move(first, speaker)
+        watcher.scan(preset, policy)
+        if routing.read_graph().connections.get(first.id) != {speaker.id}:
+            raise routing.RoutingError("Automatic routing overrode a manual route on the next scan.")
+        print("PASS: automatic routing moved the selected stream and preserved a manual override.")
 
 
 def main():

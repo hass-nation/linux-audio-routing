@@ -32,6 +32,10 @@ On KDE Plasma, click the tray icon to show or hide the window. Use its menu to q
 
 Presets are saved under `$XDG_CONFIG_HOME/linux-audio-routing/presets.json`, with `~/.config` as the default. They resolve app identities and PipeWire output names on each apply, so they survive changing session IDs. An output renamed by a device or profile change can be selected again in the editor.
 
+### Automatic routing
+
+Choose a preset in **Automatic routing** to apply it to currently playing apps, newly started playback streams, and outputs that reconnect. The mixer continues checking while it is running in the tray. The setting is **Off** by default and remembers your choice after a restart. Manually moving a stream takes precedence until playback restarts, the preset's output reconnects, or you change the automatic preset.
+
 ## Routing CLI
 
 This command-line prototype lists playback streams and outputs and moves one stream at a time. It uses Python 3.10 or newer and the `pw-dump` and `pw-metadata` tools. Run it as your regular user inside a Linux desktop session running PipeWire and WirePlumber.

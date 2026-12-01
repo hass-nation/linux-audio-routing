@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 import mixer_audio
@@ -65,6 +66,31 @@ class MixerChecks(unittest.TestCase):
             window.submit = Mock()
             window.apply_button.click()
             self.assertEqual(window.submit.call_args.args[0].args, (Preset("Headphones", original.assignments),))
+
+    def test_automatic_preset_is_opt_in_persistent_and_active_with_window_hidden(self):
+        preset = Preset("Work", (Assignment("app:game", "Game", "node.name:usb", "Headset"),))
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = PresetStore(root / "presets.json")
+            store.save(preset)
+            settings = QSettings(str(root / "mixer.ini"), QSettings.Format.IniFormat)
+            window = Mixer(self.app, store, settings)
+            window.submit = Mock()
+            window.refresh()
+            window.submit.assert_not_called()
+            self.assertEqual(window.auto_preset.currentText(), "Off")
+
+            window.auto_preset.setCurrentIndex(1)
+            task, read_snapshot = window.submit.call_args.args
+            self.assertEqual(task.args[0], preset)
+            self.assertFalse(read_snapshot)
+            settings.sync()
+            reopened = Mixer(self.app, store, QSettings(settings.fileName(), QSettings.Format.IniFormat))
+            self.assertEqual(reopened.auto_preset.currentData(), preset)
+
+            window.auto_preset.setCurrentIndex(0)
+            self.assertTrue(task.args[1].is_set())
+            self.assertEqual(settings.value("autoPreset"), "")
 
 
 if __name__ == "__main__":

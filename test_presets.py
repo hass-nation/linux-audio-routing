@@ -1,5 +1,6 @@
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -52,3 +53,25 @@ class PresetTests(unittest.TestCase):
         self.assertEqual([call.args for call in move.call_args_list], [(first, headset), (second, headset)])
         for message in ("1/2 streams", "stream disappeared", "output disconnected", "no active playback"):
             self.assertIn(message, report)
+
+    def test_auto_route_follows_new_streams_and_reconnections_without_fighting_manual_routes(self):
+        browser = routing.Node(1, 100, routing.PLAYBACK, "Browser", self.browser.app_key)
+        restarted = routing.Node(1, 101, routing.PLAYBACK, "Browser", self.browser.app_key)
+        headset = routing.Node(4, 200, routing.SINK, "Headset", self.browser.output_key)
+
+        def graph(*nodes, connected=False):
+            return routing.Graph({node.id: node for node in nodes}, {1: {4}} if connected else {})
+
+        preset = presets.Preset("Headphones", (self.browser,))
+        watcher = presets.AutoRouter()
+        policy = Event()
+        states = [graph(browser, headset, connected=True), graph(browser, headset),
+                  graph(browser), graph(browser, headset), graph(restarted, headset)]
+        with patch.object(routing, "read_graph", side_effect=states) as read, patch.object(
+            presets.mixer_audio, "move", return_value="Moved"
+        ) as move:
+            self.assertEqual([watcher.scan(preset, policy) for _ in states], ["", "", "", "Moved", "Moved"])
+            policy.set()
+            self.assertEqual(watcher.scan(preset, policy), "")
+            self.assertEqual(read.call_count, len(states))
+        self.assertEqual([call.args for call in move.call_args_list], [(browser, headset), (restarted, headset)])

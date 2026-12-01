@@ -2,8 +2,9 @@
 
 from functools import partial
 import sys
+from threading import Event
 
-from PySide6.QtCore import QRunnable, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QRunnable, QSettings, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
@@ -17,15 +18,16 @@ import routing
 
 
 class AudioJob(QRunnable):
-    def __init__(self, operation, completed):
+    def __init__(self, operation, completed, read_snapshot):
         super().__init__()
         self.operation = operation
         self.completed = completed
+        self.read_snapshot = read_snapshot
 
     def run(self):
         try:
             message = self.operation() if self.operation else None
-            data = mixer_audio.snapshot()
+            data = mixer_audio.snapshot() if self.read_snapshot else None
         except (routing.RoutingError, OSError) as exc:
             self.completed.emit(None, str(exc), self.operation is not None)
         else:
@@ -183,7 +185,7 @@ class PresetEditor(QDialog):
 class Mixer(QWidget):
     completed = Signal(object, str, bool)
 
-    def __init__(self, app, store=None):
+    def __init__(self, app, store=None, settings=None):
         super().__init__()
         self.setWindowTitle("Audio Mixer")
         self.resize(360, 460)
@@ -191,6 +193,9 @@ class Mixer(QWidget):
         self.rows = {}
         self.outputs, self.playback = (), []
         self.store = store if store is not None else presets.PresetStore()
+        self.settings = settings if settings is not None else QSettings("linux-audio-routing", "mixer")
+        self.auto_router = presets.AutoRouter()
+        self.auto_policy = Event()
         self.action_message = ""
         self.pending = 0
         self.pool = QThreadPool(self)
@@ -213,6 +218,15 @@ class Mixer(QWidget):
             preset_bar.addWidget(widget)
         preset_bar.setStretch(0, 1)
         layout.addLayout(preset_bar)
+        automatic = QHBoxLayout()
+        auto_label = QLabel("Automatic routing")
+        self.auto_preset = QComboBox()
+        self.auto_preset.setAccessibleName("Automatic routing preset")
+        auto_label.setBuddy(self.auto_preset)
+        self.auto_preset.currentIndexChanged.connect(self.auto_selection_changed)
+        automatic.addWidget(auto_label)
+        automatic.addWidget(self.auto_preset, 1)
+        layout.addLayout(automatic)
         self.preset_error = QLabel(wordWrap=True, textFormat=Qt.TextFormat.PlainText)
         self.preset_error.hide()
         layout.addWidget(self.preset_error)
@@ -262,6 +276,22 @@ class Mixer(QWidget):
             index = self.preset.findText(selected) if selected else 0
             self.preset.setCurrentIndex(index)
         self.update_preset_buttons()
+        auto_name = self.settings.value("autoPreset", "", type=str)
+        with QSignalBlocker(self.auto_preset):
+            self.auto_preset.clear()
+            self.auto_preset.addItem("Off")
+            for preset in saved:
+                self.auto_preset.addItem(preset.name, preset)
+            index = next((i for i, item in enumerate(saved, 1) if item.name == auto_name), 0)
+            self.auto_preset.setCurrentIndex(index)
+        self.auto_preset.setEnabled(bool(saved))
+
+    def auto_selection_changed(self):
+        selected = self.auto_preset.currentData()
+        self.settings.setValue("autoPreset", selected.name if selected else "")
+        self.auto_policy.set()
+        self.auto_policy = Event()
+        self.refresh()
 
     def update_preset_buttons(self):
         enabled = self.preset.currentData() is not None
@@ -276,7 +306,13 @@ class Mixer(QWidget):
     def edit_preset(self, original):
         editor = PresetEditor(self, self.store, self.playback, self.outputs, original)
         if editor.exec() == QDialog.DialogCode.Accepted:
-            self.show_presets(editor.saved, editor.name.text().strip())
+            new_name = editor.name.text().strip()
+            was_automatic = original is not None and original == self.auto_preset.currentData()
+            if was_automatic:
+                self.settings.setValue("autoPreset", new_name)
+            self.show_presets(editor.saved, new_name)
+            if was_automatic:
+                self.auto_selection_changed()
 
     def show_mixer(self):
         self.showNormal()
@@ -296,16 +332,23 @@ class Mixer(QWidget):
             event.accept()
 
     def refresh(self):
-        if self.isVisible() and not self.pending:
+        if self.pending:
+            return
+        preset = self.auto_preset.currentData()
+        if preset is not None:
+            self.submit(partial(self.auto_router.scan, preset, self.auto_policy), self.isVisible())
+        elif self.isVisible():
             self.submit()
 
-    def submit(self, operation=None):
+    def submit(self, operation=None, read_snapshot=True):
         self.pending += 1
-        self.pool.start(AudioJob(operation, self.completed))
+        self.pool.start(AudioJob(operation, self.completed, read_snapshot))
 
     def apply_result(self, data, message, mutated):
         self.pending -= 1
         if data is None:
+            if not message:
+                return
             self.action_message = message if mutated else ""
             self.status.setText(message)
             self.status.show()
@@ -314,7 +357,7 @@ class Mixer(QWidget):
             return
         outputs, playback = data
         self.render_rows(outputs, playback)
-        if mutated:
+        if mutated and message:
             self.action_message = message
         unavailable = playback and all(item.volume is None for item in playback)
         fallback = "Volume controls unavailable" if unavailable else "No apps are playing audio"
