@@ -23,15 +23,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release download v0.1.0 --pattern '*.fc44.noarch.rpm' --dir dist
-      - name: Exercise the installed tray in KDE Plasma on Wayland
+      - name: Exercise the installed tray in a virtual KDE Plasma session
         run: |
           docker run --rm -v "$PWD:/work:ro" registry.fedoraproject.org/fedora:44 bash -euc '
             dnf --setopt=install_weak_deps=False --setopt=max_parallel_downloads=20 -y install /work/dist/*.rpm \
-              plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers \
+              plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers xorg-x11-server-Xvfb \
               /usr/bin/dbus-run-session /usr/bin/gdbus shadow-utils util-linux
             useradd -m tester
             # Fedora enables realtime scheduling on the system binary. The virtual
             # compositor needs no file capabilities inside this test container.
-            install -m 0755 /usr/bin/kwin_wayland /usr/local/bin/kwin-ci
+            install -D -m 0755 /usr/bin/kwin_wayland /usr/local/libexec/audio-routing-ci/kwin_wayland
             runuser -u tester -- dbus-run-session -- bash /work/tests/start_plasma.sh
           '
