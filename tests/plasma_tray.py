@@ -41,7 +41,8 @@ def check_tray(app, mixer):
             wait_for(lambda: call_process.poll() is not None, "the D-Bus response")
             stdout, stderr = call_process.communicate()
         if call_process.returncode:
-            raise RuntimeError(stderr.strip())
+            method = command[command.index("--method") + 1]
+            raise RuntimeError(f"{method}: {stderr.strip()}")
         return stdout.strip()
 
     watcher_items = read_property(WATCHER, "/StatusNotifierWatcher", WATCHER, "RegisteredStatusNotifierItems")
@@ -79,7 +80,7 @@ def check_tray(app, mixer):
     if not menu_path:
         raise RuntimeError(f"The tray did not expose a menu: {menu}")
     interface = "com.canonical.dbusmenu"
-    layout = call(dbus(destination, menu_path[1], f"{interface}.GetLayout", "0", "-1", "[]"))
+    layout = call(dbus(destination, menu_path[1], f"{interface}.GetLayout", "0", "1", "[]"))
     quit_item = re.search(r"\((\d+), \{[^{}]*'label': <'Quit'>", layout)
     if not quit_item:
         raise RuntimeError(f"The tray menu did not expose Quit: {layout}")
