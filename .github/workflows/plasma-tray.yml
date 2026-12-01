@@ -26,9 +26,12 @@ jobs:
       - name: Exercise the installed tray in KDE Plasma on Wayland
         run: |
           docker run --rm -v "$PWD:/work:ro" registry.fedoraproject.org/fedora:44 bash -euc '
-            dnf --setopt=install_weak_deps=False -y install /work/dist/*.rpm \
+            dnf --setopt=install_weak_deps=False --setopt=max_parallel_downloads=20 -y install /work/dist/*.rpm \
               plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers \
               /usr/bin/dbus-run-session /usr/bin/gdbus shadow-utils util-linux
             useradd -m tester
+            # Fedora enables realtime scheduling on the system binary. The virtual
+            # compositor needs no file capabilities inside this test container.
+            install -m 0755 /usr/bin/kwin_wayland /usr/local/bin/kwin-ci
             runuser -u tester -- dbus-run-session -- bash /work/tests/start_plasma.sh
           '

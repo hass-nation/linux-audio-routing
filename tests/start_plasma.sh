@@ -19,7 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-kwin_wayland --virtual --socket "$WAYLAND_DISPLAY" --no-lockscreen --no-global-shortcuts \
+/usr/local/bin/kwin-ci --virtual --socket "$WAYLAND_DISPLAY" --no-lockscreen --no-global-shortcuts \
     > "$XDG_RUNTIME_DIR/kwin.log" 2>&1 &
 compositor=$!
 for attempt in {1..80}; do
