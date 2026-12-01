@@ -22,7 +22,7 @@ sudo apt install python3-pyside6.qtwidgets pipewire-bin wireplumber
 
 On other distros, use the distro's PySide6 bindings or install `PySide6` in a Python virtual environment. Run the mixer with that interpreter. The system commands `pw-dump`, `pw-metadata`, and `wpctl` must be on `PATH`.
 
-On KDE Plasma, click the tray icon to show or hide the window. Use its menu to quit. The window works on its own when a tray is unavailable. Apps with several playback streams can appear more than once. Volume sliders set 0-100%, and the label can display higher values set by another app.
+On KDE Plasma, click the tray icon to show or hide the window. Use its menu to quit. The window works on its own when a tray is unavailable. Apps with several playback streams can appear more than once. Volume sliders set 0–100%, and the label can display higher values set by another app.
 
 ## Routing presets
 

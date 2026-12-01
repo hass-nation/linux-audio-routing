@@ -90,7 +90,7 @@ class StreamRow(QFrame):
         if not self.slider.isSliderDown() and not self.volume_timer.isActive():
             with QSignalBlocker(self.slider):
                 self.slider.setValue(min(playback.volume or 0, 100))
-            self.volume_text.setText("-" if playback.volume is None else f"{playback.volume}%")
+            self.volume_text.setText("—" if playback.volume is None else f"{playback.volume}%")
 
         selected = next((device for device in outputs if playback.endpoints == {device.id}), None)
         with QSignalBlocker(self.output):
@@ -217,7 +217,7 @@ class Mixer(QWidget):
         self.preset_error.hide()
         layout.addWidget(self.preset_error)
         self.load_presets()
-        self.status = QLabel("Connecting to PipeWire.", wordWrap=True, textFormat=Qt.TextFormat.PlainText)
+        self.status = QLabel("Connecting to PipeWire…", wordWrap=True, textFormat=Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
         area = QScrollArea(widgetResizable=True, frameShape=QFrame.Shape.NoFrame)
         content = QWidget()

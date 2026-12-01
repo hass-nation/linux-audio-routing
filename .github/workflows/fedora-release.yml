@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/fedora-release.yml'
       - 'packaging/**'
+      - '*.py'
   workflow_dispatch:
 
 permissions:

@@ -106,7 +106,7 @@ def apply(preset):
                 failures.append(str(exc))
         count = len(streams) - len(failures)
         if count:
-            messages.append(f"{row.app_label}  {outputs[0].label} ({count}/{len(streams)} streams)")
+            messages.append(f"{row.app_label} → {outputs[0].label} ({count}/{len(streams)} streams)")
         for error in failures:
             messages.append(f"{row.app_label}: {error}")
     return "\n".join(messages)
