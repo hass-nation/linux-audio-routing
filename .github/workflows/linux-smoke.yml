@@ -1,0 +1,27 @@
+name: Linux audio routing
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PipeWire and WirePlumber
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pipewire-bin pipewire-pulse wireplumber pulseaudio-utils dbus-daemon
+          pipewire --version
+          wireplumber --version
+      - name: Run unit tests
+        run: python3 -m unittest -v
+      - name: Verify routing with live PipeWire
+        run: dbus-run-session -- python3 smoke_pipewire.py

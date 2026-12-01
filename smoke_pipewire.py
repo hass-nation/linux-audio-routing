@@ -1,0 +1,137 @@
+"""Run a routing smoke test against a private Linux PipeWire session."""
+
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+
+import routing
+
+
+def wait_for(probe, description):
+    deadline = time.monotonic() + 10
+    last_error = None
+    while time.monotonic() < deadline:
+        try:
+            result = probe()
+            if result:
+                return result
+        except routing.RoutingError as exc:
+            last_error = exc
+        time.sleep(0.1)
+    detail = f" Last error: {last_error}" if last_error else ""
+    raise routing.RoutingError(f"Timed out waiting for {description}.{detail}")
+
+
+def stop_process(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def find_node(graph, label, media_class):
+    matches = [node for node in graph.nodes.values()
+               if node.label == label and node.media_class == media_class]
+    if len(matches) > 1:
+        raise routing.RoutingError(f"Multiple nodes use the test label {label}.")
+    return matches[0] if matches else None
+
+
+def smoke(root):
+    # Override explicit socket variables as well as the default runtime directory.
+    os.environ.update({
+        "XDG_RUNTIME_DIR": str(root),
+        "PIPEWIRE_RUNTIME_DIR": str(root),
+        "PIPEWIRE_CORE": "pipewire-0",
+        "PIPEWIRE_REMOTE": "pipewire-0",
+        "PULSE_RUNTIME_PATH": str(root),
+        "PULSE_SERVER": f"unix:{root / 'native'}",
+        "XDG_CONFIG_HOME": str(root / "config"),
+        "XDG_STATE_HOME": str(root / "state"),
+    })
+    audio = root / "silence.wav"
+    with wave.open(str(audio), "wb") as output:
+        output.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+        for _ in range(60):
+            output.writeframesraw(bytes(48000 * 4))
+
+    with ExitStack() as resources:
+        def start(name, *args):
+            log = resources.enter_context((root / f"{name}.log").open("wb"))
+            process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT)
+            resources.callback(stop_process, process)
+
+        start("pipewire", "pipewire")
+        wait_for(lambda: (root / "pipewire-0").exists(), "the PipeWire socket")
+        start("wireplumber", "wireplumber")
+        start("pulse", "pipewire-pulse")
+        wait_for(lambda: routing.run("pactl", "info", timeout=2), "PipeWire PulseAudio compatibility")
+
+        for name in ("A", "B"):
+            routing.run("pactl", "load-module", "module-null-sink",
+                        f"sink_name=smoke_{name}", f"sink_properties=device.description=Smoke-{name}")
+            start(f"playback-{name}", "paplay", "--device=smoke_A",
+                  f"--client-name=Smoke-Playback-{name}", str(audio))
+
+        def initial_routes():
+            graph = routing.read_graph(timeout=2)
+            speaker = find_node(graph, "Smoke-A", routing.SINK)
+            headset = find_node(graph, "Smoke-B", routing.SINK)
+            first = find_node(graph, "Smoke-Playback-A", routing.PLAYBACK)
+            second = find_node(graph, "Smoke-Playback-B", routing.PLAYBACK)
+            if not all((speaker, headset, first, second)):
+                return None
+            expected = {speaker.id}
+            if graph.connections.get(first.id) == graph.connections.get(second.id) == expected:
+                return speaker, headset, first, second
+            return None
+
+        speaker, headset, first, second = wait_for(initial_routes, "both streams on the first output")
+        default = routing.run("pactl", "get-default-sink").strip()
+        cli = Path(__file__).with_name("routing.py")
+        for target in (headset, speaker):
+            print(routing.run(sys.executable, str(cli), "move", str(first.id), str(target.id), timeout=12).strip())
+            graph = routing.read_graph()
+            if graph.connections.get(first.id) != {target.id}:
+                raise routing.RoutingError("The selected stream did not reach the expected output.")
+            if graph.connections.get(second.id) != {speaker.id}:
+                raise routing.RoutingError("The second stream changed outputs.")
+            if routing.run("pactl", "get-default-sink").strip() != default:
+                raise routing.RoutingError("The system default output changed.")
+
+
+def main():
+    if sys.platform != "linux" or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        print("Run on Linux with: dbus-run-session -- python3 smoke_pipewire.py", file=sys.stderr)
+        return 2
+    missing = [name for name in ("pipewire", "wireplumber", "pipewire-pulse", "pw-dump",
+                                "pw-metadata", "pactl", "paplay") if not shutil.which(name)]
+    if missing:
+        print(f"Missing commands: {', '.join(missing)}", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory(prefix="audio-routing-") as directory:
+        root = Path(directory)
+        try:
+            smoke(root)
+        except (OSError, routing.RoutingError) as exc:
+            print(f"Smoke test failed: {exc}", file=sys.stderr)
+            for log in sorted(root.glob("*.log")):
+                contents = log.read_text(encoding="utf-8", errors="replace").strip()
+                if contents:
+                    print(f"--- {log.name} ---\n{contents[-2000:]}", file=sys.stderr)
+            return 1
+    print("PASS: the selected stream moved both ways, the second stream and default output stayed in place.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
