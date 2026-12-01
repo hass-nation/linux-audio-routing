@@ -27,5 +27,5 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: /usr/bin/python3 -m unittest -v check_mixer
-      - name: Verify routing, volume, and mute with live PipeWire
+      - name: Verify routing, volume, mute, and presets with live PipeWire
         run: dbus-run-session -- python3 smoke_pipewire.py

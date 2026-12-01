@@ -6,11 +6,13 @@ import sys
 from PySide6.QtCore import QRunnable, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
+    QLabel, QLineEdit, QMenu, QPushButton,
     QScrollArea, QSlider, QStyle, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 import mixer_audio
+import presets
 import routing
 
 
@@ -107,21 +109,114 @@ class StreamRow(QFrame):
             self.output.setEnabled(bool(outputs))
 
 
+class PresetEditor(QDialog):
+    def __init__(self, parent, store, playback, outputs, original):
+        super().__init__(parent)
+        self.setWindowTitle("Edit routing preset" if original else "New routing preset")
+        self.resize(440, 350)
+        self.store, self.original = store, original
+        self.saved = None
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.name = QLineEdit(original.name if original else "")
+        self.name.setPlaceholderText("e.g. Headphones")
+        form.addRow("Name", self.name)
+        layout.addLayout(form)
+
+        area = QScrollArea(widgetResizable=True)
+        content = QWidget()
+        routes = QFormLayout(content)
+        area.setWidget(content)
+        layout.addWidget(area)
+
+        existing = {row.app_key: row for row in original.assignments} if original else {}
+        active = {}
+        for stream in playback:
+            if stream.node.key:
+                active.setdefault(stream.node.key, stream.node.label)
+        available = {**{key: row.app_label for key, row in existing.items()}, **active}
+        self.choices = {}
+        for key, label in sorted(available.items(), key=lambda item: item[1].casefold()):
+            combo = QComboBox()
+            combo.addItem("Leave as is")
+            for output in outputs:
+                if output.key:
+                    combo.addItem(output.label, (output.key, output.label))
+            old = existing.get(key)
+            selected = 0
+            if old:
+                selected = next((index for index in range(1, combo.count())
+                                 if combo.itemData(index)[0] == old.output_key), 0)
+                if not selected:
+                    combo.addItem(f"{old.output_label} (disconnected)", (old.output_key, old.output_label))
+                    selected = combo.count() - 1
+            combo.setCurrentIndex(selected)
+            display = QLabel(label if key in active else f"{label} (inactive)", textFormat=Qt.TextFormat.PlainText)
+            display.setBuddy(combo)
+            routes.addRow(display, combo)
+            self.choices[key] = (label, combo)
+        if not available:
+            routes.addRow(QLabel("Play audio in an app to add a route."))
+
+        self.error = QLabel(wordWrap=True, textFormat=Qt.TextFormat.PlainText)
+        layout.addWidget(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.save_preset)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def save_preset(self):
+        name = self.name.text().strip()
+        assignments = tuple(presets.Assignment(key, label, *combo.currentData())
+                            for key, (label, combo) in self.choices.items() if combo.currentData() is not None)
+        if not name or not assignments:
+            self.error.setText("Enter a name and assign at least one app to an output.")
+            return
+        try:
+            self.saved = self.store.save(presets.Preset(name, assignments), self.original)
+        except routing.RoutingError as exc:
+            self.error.setText(str(exc))
+            return
+        self.accept()
+
+
 class Mixer(QWidget):
     completed = Signal(object, str, bool)
 
-    def __init__(self, app):
+    def __init__(self, app, store=None):
         super().__init__()
         self.setWindowTitle("Audio Mixer")
         self.resize(360, 460)
         self.setMinimumWidth(300)
         self.rows = {}
+        self.outputs, self.playback = (), []
+        self.store = store if store is not None else presets.PresetStore()
+        self.action_message = ""
         self.pending = 0
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self.completed.connect(self.apply_result, Qt.ConnectionType.QueuedConnection)
 
         layout = QVBoxLayout(self)
+        preset_bar = QHBoxLayout()
+        self.preset = QComboBox()
+        self.preset.setAccessibleName("Routing preset")
+        self.preset.setPlaceholderText("Routing presets")
+        self.preset.currentIndexChanged.connect(self.update_preset_buttons)
+        self.apply_button = QPushButton("Apply")
+        self.apply_button.clicked.connect(self.apply_preset)
+        self.edit_button = QPushButton("Edit")
+        self.edit_button.clicked.connect(lambda: self.edit_preset(self.preset.currentData()))
+        self.new_button = QPushButton("New")
+        self.new_button.clicked.connect(lambda: self.edit_preset(None))
+        for widget in (self.preset, self.apply_button, self.edit_button, self.new_button):
+            preset_bar.addWidget(widget)
+        preset_bar.setStretch(0, 1)
+        layout.addLayout(preset_bar)
+        self.preset_error = QLabel(wordWrap=True, textFormat=Qt.TextFormat.PlainText)
+        self.preset_error.hide()
+        layout.addWidget(self.preset_error)
+        self.load_presets()
         self.status = QLabel("Connecting to PipeWire.", wordWrap=True, textFormat=Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
         area = QScrollArea(widgetResizable=True, frameShape=QFrame.Shape.NoFrame)
@@ -148,6 +243,40 @@ class Mixer(QWidget):
         self.poller = QTimer(self, interval=1000)
         self.poller.timeout.connect(self.refresh)
         self.poller.start()
+
+    def load_presets(self):
+        try:
+            saved = self.store.load()
+        except routing.RoutingError as exc:
+            self.preset_error.setText(str(exc))
+            self.preset_error.show()
+            self.new_button.setEnabled(False)
+            saved = []
+        self.show_presets(saved)
+
+    def show_presets(self, saved, selected=None):
+        with QSignalBlocker(self.preset):
+            self.preset.clear()
+            for preset in saved:
+                self.preset.addItem(preset.name, preset)
+            index = self.preset.findText(selected) if selected else 0
+            self.preset.setCurrentIndex(index)
+        self.update_preset_buttons()
+
+    def update_preset_buttons(self):
+        enabled = self.preset.currentData() is not None
+        self.apply_button.setEnabled(enabled)
+        self.edit_button.setEnabled(enabled)
+
+    def apply_preset(self):
+        selected = self.preset.currentData()
+        if selected is not None:
+            self.submit(partial(presets.apply, selected))
+
+    def edit_preset(self, original):
+        editor = PresetEditor(self, self.store, self.playback, self.outputs, original)
+        if editor.exec() == QDialog.DialogCode.Accepted:
+            self.show_presets(editor.saved, editor.name.text().strip())
 
     def show_mixer(self):
         self.showNormal()
@@ -177,6 +306,7 @@ class Mixer(QWidget):
     def apply_result(self, data, message, mutated):
         self.pending -= 1
         if data is None:
+            self.action_message = message if mutated else ""
             self.status.setText(message)
             self.status.show()
             if not mutated:
@@ -184,13 +314,15 @@ class Mixer(QWidget):
             return
         outputs, playback = data
         self.render_rows(outputs, playback)
-        if mutated or not self.status.text().startswith("Moved "):
-            unavailable = playback and all(item.volume is None for item in playback)
-            fallback = "Volume controls unavailable" if unavailable else "No apps are playing audio"
-            self.status.setText(message or (fallback if not playback or unavailable else ""))
+        if mutated:
+            self.action_message = message
+        unavailable = playback and all(item.volume is None for item in playback)
+        fallback = "Volume controls unavailable" if unavailable else "No apps are playing audio"
+        self.status.setText(self.action_message or (fallback if not playback or unavailable else ""))
         self.status.setVisible(bool(self.status.text()))
 
     def render_rows(self, outputs, playback):
+        self.outputs, self.playback = outputs, playback
         current = {item.node for item in playback}
         for node in self.rows.keys() - current:
             row = self.rows.pop(node)

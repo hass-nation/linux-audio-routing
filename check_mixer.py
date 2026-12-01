@@ -1,12 +1,15 @@
 """Exercise the mixer widgets without a desktop or sound server."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from PySide6.QtWidgets import QApplication
 
 import mixer_audio
-from mixer import Mixer, StreamRow
+from mixer import Mixer, PresetEditor, StreamRow
+from presets import Assignment, Preset, PresetStore
 from routing import Node, PLAYBACK, SINK
 
 
@@ -47,6 +50,21 @@ class MixerChecks(unittest.TestCase):
         self.assertEqual(row.mute.text(), "Unmute")
         window.render_rows((), [])
         self.assertEqual(window.rows, {})
+
+    def test_editor_keeps_disconnected_assignment_and_mixer_applies_selection(self):
+        original = Preset("Work", (Assignment("app:game", "Game", "node.name:usb", "Headset"),))
+        with TemporaryDirectory() as temporary:
+            store = PresetStore(Path(temporary) / "presets.json")
+            store.save(original)
+            window = Mixer(self.app, store)
+            editor = PresetEditor(window, store, [], (), original)
+            self.assertEqual(editor.choices["app:game"][1].currentText(), "Headset (disconnected)")
+            editor.name.setText("Headphones")
+            editor.save_preset()
+            window.show_presets(editor.saved, "Headphones")
+            window.submit = Mock()
+            window.apply_button.click()
+            self.assertEqual(window.submit.call_args.args[0].args, (Preset("Headphones", original.assignments),))
 
 
 if __name__ == "__main__":

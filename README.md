@@ -15,6 +15,14 @@ On other distros, use the distro's PySide6 bindings or install `PySide6` in a Py
 
 On KDE Plasma, click the tray icon to show or hide the window. Use its menu to quit. The window works on its own when a tray is unavailable. Apps with several playback streams can appear more than once. Volume sliders set 0-100%, and the label can display higher values set by another app.
 
+## Routing presets
+
+1. Start playback in the apps you want to assign. Click **New**, name the preset, and select an output for each app you want it to affect.
+2. Choose the preset in the mixer and click **Apply**. It affects current playback only. The mixer reports apps with no active playback and outputs that are unavailable, and applies the other assignments.
+3. Click **Edit** to rename the preset, change outputs, or choose **Leave as is** to remove an app's assignment. Existing assignments are available to edit when the app or output is disconnected.
+
+Presets are saved under `$XDG_CONFIG_HOME/linux-audio-routing/presets.json`, with `~/.config` as the default. They resolve app identities and PipeWire output names on each apply, so they survive changing session IDs. An output renamed by a device or profile change can be selected again in the editor.
+
 ## Routing CLI
 
 This command-line prototype lists playback streams and outputs and moves one stream at a time. It uses Python 3.10 or newer and the `pw-dump` and `pw-metadata` tools. Run it as your regular user inside a Linux desktop session running PipeWire and WirePlumber.

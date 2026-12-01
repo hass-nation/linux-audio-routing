@@ -11,6 +11,7 @@ import time
 import wave
 
 import mixer_audio
+import presets
 import routing
 
 
@@ -118,6 +119,24 @@ def smoke(root):
                 raise routing.RoutingError("The second stream changed outputs.")
             if routing.run("pactl", "get-default-sink").strip() != default:
                 raise routing.RoutingError("The system default output changed.")
+
+        store = presets.PresetStore(root / "presets.json")
+        preset = presets.Preset("Headphones", (
+            presets.Assignment(first.key, first.label, headset.key, headset.label),
+            presets.Assignment(second.key, second.label, "node.name:missing", "Unplugged"),
+            presets.Assignment("application.name:closed", "Closed app", headset.key, headset.label),
+        ))
+        store.save(preset)
+        report = presets.apply(store.load()[0])
+        print(report)
+        if "output disconnected" not in report or "no active playback" not in report:
+            raise routing.RoutingError("Preset did not report the skipped routes.")
+        graph = routing.read_graph()
+        if graph.connections.get(first.id) != {headset.id} or graph.connections.get(second.id) != {speaker.id}:
+            raise routing.RoutingError("The saved preset did not route only the eligible stream.")
+        if routing.run("pactl", "get-default-sink").strip() != default:
+            raise routing.RoutingError("Applying a preset changed the system default output.")
+        print("PASS: the preset survived reload, moved the eligible stream, and reported skipped routes.")
 
 
 def main():

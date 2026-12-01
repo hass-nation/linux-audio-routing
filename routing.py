@@ -24,6 +24,7 @@ class Node:
     serial: int
     media_class: str
     label: str
+    key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -52,9 +53,12 @@ class Graph:
                         or props.get("node.name")
                         or str(node_id)
                     )
-                    nodes[node_id] = Node(
-                        node_id, int(props["object.serial"]), props["media.class"], label
+                    media_class = props["media.class"]
+                    fields = ("node.name",) if media_class == SINK else (
+                        "application.id", "application.name", "application.process.binary",
                     )
+                    key = next((f"{field}:{props[field]}" for field in fields if props.get(field)), None)
+                    nodes[node_id] = Node(node_id, int(props["object.serial"]), media_class, label, key)
                 elif obj["type"] == LINK and info.get("state") in ("active", "paused"):
                     source = int(info["output-node-id"])
                     target = int(info["input-node-id"])
