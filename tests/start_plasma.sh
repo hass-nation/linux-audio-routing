@@ -12,8 +12,9 @@ export PYTHONPATH=/usr/share/linux-audio-routing
 compositor=
 shell=
 audio=
+activities=
 cleanup() {
-    for pid in "$shell" "$compositor" "$audio"; do
+    for pid in "$shell" "$activities" "$compositor" "$audio"; do
         if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; fi
     done
 }
@@ -27,7 +28,8 @@ for attempt in {1..80}; do
     kill -0 "$compositor" 2>/dev/null || break
     sleep 0.25
 done
-if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+sleep 1
+if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] || ! kill -0 "$compositor" 2>/dev/null; then
     cat "$XDG_RUNTIME_DIR/kwin.log" >&2
     echo 'Virtual KWin unavailable. Starting Plasma on Xvfb for the tray protocol check.' >&2
     unset WAYLAND_DISPLAY
@@ -49,6 +51,16 @@ fi
 
 echo "Testing Plasma on $XDG_SESSION_TYPE."
 export QT_QUICK_BACKEND=software
+dbus-update-activation-environment --all
+/usr/libexec/kactivitymanagerd > "$XDG_RUNTIME_DIR/activities.log" 2>&1 &
+activities=$!
+for attempt in {1..60}; do
+    if gdbus call --session --timeout 1 --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner org.kde.ActivityManager | grep -q true; then
+        break
+    fi
+    sleep 0.25
+done
 pipewire > "$XDG_RUNTIME_DIR/pipewire.log" 2>&1 &
 audio=$!
 plasmashell > "$XDG_RUNTIME_DIR/plasmashell.log" 2>&1 &
@@ -66,7 +78,7 @@ for attempt in {1..120}; do
     kill -0 "$shell" 2>/dev/null || break
     sleep 0.25
 done
-for log in kwin plasmashell pipewire; do
+for log in kwin activities plasmashell pipewire; do
     printf '\n--- %s ---\n' "$log" >&2
     tail -n 60 "$XDG_RUNTIME_DIR/$log.log" >&2
 done

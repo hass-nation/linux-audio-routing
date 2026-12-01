@@ -33,7 +33,8 @@ jobs:
               --setopt=updates.metalink= --setopt="updates.baseurl=$archive/updates/44/Everything/x86_64/" \
               -y install /work/dist/*.rpm \
               plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers xorg-x11-server-Xvfb \
-              /usr/bin/dbus-run-session /usr/bin/gdbus shadow-utils util-linux
+              /usr/bin/dbus-run-session /usr/bin/dbus-update-activation-environment \
+              /usr/bin/gdbus shadow-utils util-linux
             useradd -m tester
             # Fedora enables realtime scheduling on the system binary. The virtual
             # compositor needs no file capabilities inside this test container.
