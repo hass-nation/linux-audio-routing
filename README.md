@@ -4,6 +4,15 @@ The Qt 6 mixer shows running playback streams, lets you change their volume or m
 
 ## Open the mixer
 
+On Fedora 44, download the RPM from the [latest release](https://github.com/hass-nation/linux-audio-routing/releases/latest), then install it and open **Audio Mixer** from the application menu:
+
+```sh
+sudo dnf install ./linux-audio-routing-*.rpm
+linux-audio-routing
+```
+
+The release includes a short GIF of a live routing preset. The Fedora package is verified in a clean container with virtual audio outputs. Tray interaction in a full KDE Plasma desktop remains to be checked.
+
 Install PySide6 and the PipeWire and WirePlumber command-line tools. On Ubuntu 26.04:
 
 ```sh

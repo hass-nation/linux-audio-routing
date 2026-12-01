@@ -1,0 +1,97 @@
+name: Fedora RPM and release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/fedora-release.yml'
+      - 'packaging/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rpm:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Fedora 44 RPM
+        run: |
+          mkdir dist
+          docker run --rm -v "$PWD:/work:ro" -v "$PWD/dist:/dist" \
+            registry.fedoraproject.org/fedora:44 bash -eux -c '
+              dnf -y install rpm-build desktop-file-utils python3-devel
+              mkdir -p /root/rpmbuild/SOURCES
+              cd /work
+              version=$(awk "/^Version:/ { print \$2 }" packaging/linux-audio-routing.spec)
+              tar -czf "/root/rpmbuild/SOURCES/linux-audio-routing-$version.tar.gz" \
+                --transform="s,^,linux-audio-routing-$version/," \
+                LICENSE README.md mixer.py mixer_audio.py presets.py routing.py packaging
+              rpmbuild -bb packaging/linux-audio-routing.spec
+              cp /root/rpmbuild/RPMS/noarch/linux-audio-routing-*.rpm /dist/
+            '
+      - name: Install and test in a fresh Fedora 44 container
+        run: |
+          docker run --rm -v "$PWD:/work:ro" -v "$PWD/dist:/dist" \
+            registry.fedoraproject.org/fedora:44 bash -eux -c '
+              dnf -y install /dist/linux-audio-routing-*.rpm dbus-daemon pipewire-pulseaudio \
+                pulseaudio-utils python3-pillow shadow-utils util-linux
+              rpm -V linux-audio-routing
+              useradd -m tester
+              result=0
+              runuser -u tester -- env QT_QPA_PLATFORM=offscreen timeout 2s linux-audio-routing || result=$?
+              test "$result" -eq 124
+              install -d -o tester /dist/demo
+              mkdir /tmp/smoke
+              cp /work/smoke_pipewire.py /work/check_mixer.py /work/packaging/release_demo.py /tmp/smoke/
+              cd /tmp/smoke
+              runuser -u tester -- env QT_QPA_PLATFORM=offscreen \
+                PYTHONPATH=/usr/share/linux-audio-routing python3 check_mixer.py -v
+              runuser -u tester -- env QT_QPA_PLATFORM=offscreen \
+                PYTHONPATH=/usr/share/linux-audio-routing AUDIO_ROUTING_DEMO_DIR=/dist/demo \
+                dbus-run-session -- python3 smoke_pipewire.py
+              test -s /dist/demo/routing-presets-demo.gif
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fedora-44-mixer
+          path: |
+            dist/*.rpm
+            dist/demo/*.gif
+          if-no-files-found: error
+
+  release:
+    needs: rpm
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fedora-44-mixer
+          path: dist
+      - name: Publish the tested release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(awk '/^Version:/ { print $2 }' packaging/linux-audio-routing.spec)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version already exists."
+          else
+            cat > /tmp/release-notes.md <<'EOF'
+          Qt tray mixer for PipeWire with per-stream volume, mute, output selection, and saved routing presets.
+
+          Install the Fedora 44 RPM with `sudo dnf install ./linux-audio-routing-*.rpm`, then open **Audio Mixer** from the application menu. See the GIF for a live preset applied to virtual outputs.
+
+          The RPM was installed and tested in a fresh Fedora 44 container. The Qt checks ran offscreen. Tray interaction in a full KDE Plasma desktop remains to be checked.
+          EOF
+            gh release create "v$version" dist/*.rpm dist/demo/*.gif \
+              --target "$GITHUB_SHA" --title "Linux Audio Routing $version" \
+              --notes-file /tmp/release-notes.md
+          fi

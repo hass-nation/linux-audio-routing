@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Audio Mixer
+Comment=Control playback streams and apply audio routing presets
+Exec=linux-audio-routing
+Icon=audio-volume-high
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=PipeWire;WirePlumber;Volume;Routing;

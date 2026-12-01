@@ -109,7 +109,7 @@ def smoke(root):
         print("PASS: volume and mute changed only for the selected stream.")
 
         default = routing.run("pactl", "get-default-sink").strip()
-        cli = Path(__file__).with_name("routing.py")
+        cli = Path(routing.__file__)
         for target in (headset, speaker):
             print(routing.run(sys.executable, str(cli), "move", str(first.id), str(target.id), timeout=12).strip())
             graph = routing.read_graph()
@@ -127,6 +127,9 @@ def smoke(root):
             presets.Assignment("application.name:closed", "Closed app", headset.key, headset.label),
         ))
         store.save(preset)
+        if os.environ.get("AUDIO_ROUTING_DEMO_DIR"):
+            from release_demo import capture
+            capture(store, "before", "Before applying Headphones")
         report = presets.apply(store.load()[0])
         print(report)
         if "output disconnected" not in report or "no active playback" not in report:
@@ -137,6 +140,8 @@ def smoke(root):
         if routing.run("pactl", "get-default-sink").strip() != default:
             raise routing.RoutingError("Applying a preset changed the system default output.")
         print("PASS: the preset survived reload, moved the eligible stream, and reported skipped routes.")
+        if os.environ.get("AUDIO_ROUTING_DEMO_DIR"):
+            capture(store, "after", report)
 
 
 def main():
