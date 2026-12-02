@@ -1,5 +1,5 @@
 Name:           linux-audio-routing
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Desktop playback mixer and routing presets for PipeWire
 License:        MIT

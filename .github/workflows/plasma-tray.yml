@@ -7,22 +7,60 @@ on:
       - '.github/workflows/plasma-tray.yml'
       - 'tests/plasma_tray.py'
       - 'tests/start_plasma.sh'
+      - 'packaging/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  tray:
+  rpm:
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Download released Fedora RPM
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release download v0.1.0 --pattern '*.fc44.noarch.rpm' --dir dist
+      - name: Build the candidate Fedora 44 RPM
+        run: |
+          mkdir dist
+          docker run --rm -v "$PWD:/work:ro" -v "$PWD/dist:/dist" \
+            registry.fedoraproject.org/fedora:44 bash -eux -c '
+              dnf -y install rpm-build desktop-file-utils python3-devel
+              mkdir -p /root/rpmbuild/SOURCES
+              cd /work
+              version=$(awk "/^Version:/ { print \$2 }" packaging/linux-audio-routing.spec)
+              tar -czf "/root/rpmbuild/SOURCES/linux-audio-routing-$version.tar.gz" \
+                --transform="s,^,linux-audio-routing-$version/," \
+                LICENSE README.md mixer.py mixer_audio.py presets.py routing.py packaging
+              rpmbuild -bb packaging/linux-audio-routing.spec
+              cp /root/rpmbuild/RPMS/noarch/linux-audio-routing-*.rpm /dist/
+            '
+      - name: Record the candidate package
+        run: |
+          cd dist
+          ls -l ./*.rpm
+          sha256sum ./*.rpm | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fedora-44-candidate-rpm
+          path: dist/
+          if-no-files-found: error
+
+  tray:
+    needs: rpm
+    timeout-minutes: 25
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the RPM built earlier in this run
+        uses: actions/download-artifact@v4
+        with:
+          name: fedora-44-candidate-rpm
+          path: dist
+      - name: Check the downloaded package against the build checksum
+        run: |
+          cd dist
+          ls -l ./*
+          sha256sum -c SHA256SUMS
       - name: Exercise the installed tray in a virtual KDE Plasma session
         run: |
           docker run --rm -v "$PWD:/work:ro" registry.fedoraproject.org/fedora:44 bash -euc '
@@ -35,6 +73,10 @@ jobs:
               plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers xorg-x11-server-Xvfb \
               /usr/bin/dbus-run-session /usr/bin/dbus-update-activation-environment \
               /usr/bin/gdbus shadow-utils util-linux
+            expected=$(awk "/^Version:/ { print \$2 }" /work/packaging/linux-audio-routing.spec)
+            installed=$(rpm -q --qf "%{VERSION}" linux-audio-routing)
+            echo "Installed candidate RPM version: $installed (spec expects: $expected)"
+            test "$installed" = "$expected"
             useradd -m tester
             # Fedora enables realtime scheduling on the system binary. The virtual
             # compositor needs no file capabilities inside this test container.

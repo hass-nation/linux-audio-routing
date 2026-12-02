@@ -16,8 +16,8 @@ import presets
 import routing
 
 
-def wait_for(probe, description):
-    deadline = time.monotonic() + 10
+def wait_for(probe, description, timeout=10):
+    deadline = time.monotonic() + timeout
     last_error = None
     while time.monotonic() < deadline:
         try:
@@ -64,7 +64,8 @@ def smoke(root):
     audio = root / "silence.wav"
     with wave.open(str(audio), "wb") as output:
         output.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
-        for _ in range(60):
+        # Three minutes of silence keep every stream live through the reconnection checks.
+        for _ in range(180):
             output.writeframesraw(bytes(48000 * 4))
 
     with ExitStack() as resources:
@@ -155,6 +156,83 @@ def smoke(root):
         if routing.read_graph().connections.get(first.id) != {speaker.id}:
             raise routing.RoutingError("Automatic routing overrode a manual route on the next scan.")
         print("PASS: automatic routing moved the selected stream and preserved a manual override.")
+
+        def live_route(label):
+            graph = routing.read_graph(timeout=2)
+            node = find_node(graph, label, routing.PLAYBACK)
+            return (node, frozenset(graph.connections.get(node.id, ()))) if node else None
+
+        def find_sink(label):
+            return find_node(routing.read_graph(timeout=2), label, routing.SINK)
+
+        def routed_to(label, target):
+            route = live_route(label)
+            return route is not None and route[1] == frozenset({target.id})
+
+        def assert_bystanders(description):
+            if not routed_to("Smoke-Playback-A", speaker):
+                raise routing.RoutingError(f"The first stream left its manual override {description}.")
+            if not routed_to("Smoke-Playback-B", speaker):
+                raise routing.RoutingError(f"The unrelated stream changed outputs {description}.")
+            if routing.run("pactl", "get-default-sink").strip() != default:
+                raise routing.RoutingError(f"The system default output changed {description}.")
+
+        # Playback that only starts after automatic routing is switched on must be caught too.
+        aux_module = routing.run(
+            "pactl", "load-module", "module-null-sink", "sink_name=smoke_C",
+            "sink_properties=device.description=Smoke-C",
+        ).strip()
+        aux = wait_for(lambda: find_sink("Smoke-C"), "the third output")
+        late = presets.Preset("Late playback", (
+            presets.Assignment("application.name:Smoke-Playback-C", "Smoke-Playback-C",
+                               aux.key, aux.label),
+        ))
+        watcher, policy = presets.AutoRouter(), Event()
+        if watcher.scan(late, policy):
+            raise routing.RoutingError("Automatic routing acted before its stream started.")
+        start("playback-C", "paplay", "--device=smoke_A", "--client-name=Smoke-Playback-C", str(audio))
+        late_node = wait_for(lambda: (live_route("Smoke-Playback-C") or (None, None))[0],
+                             "the playback that started after automatic routing")
+        if late_node.key != late.assignments[0].app_key:
+            raise routing.RoutingError(
+                f"The late stream is keyed {late_node.key!r}, not {late.assignments[0].app_key!r}."
+            )
+        if not routed_to("Smoke-Playback-C", speaker):
+            raise routing.RoutingError("The new stream did not start on the system default output.")
+        if not watcher.scan(late, policy):
+            raise routing.RoutingError("Automatic routing ignored playback that started after it was enabled.")
+        wait_for(lambda: routed_to("Smoke-Playback-C", aux), "the new stream on its assigned output")
+        assert_bystanders("after routing playback that started later")
+        print("PASS: automatic routing caught playback that started after it was enabled.")
+
+        # Ordinary scans must leave a route the user set by hand alone.
+        late_node, _ = live_route("Smoke-Playback-C")
+        mixer_audio.move(late_node, speaker)
+        watcher.scan(late, policy)
+        watcher.scan(late, policy)
+        if not routed_to("Smoke-Playback-C", speaker):
+            raise routing.RoutingError("An ordinary scan overrode the manual route for the new stream.")
+        assert_bystanders("after a manual override")
+        print("PASS: ordinary scans preserved the manual override for the new stream.")
+
+        # The assigned output leaves and returns; the watcher should wait, then reapply.
+        routing.run("pactl", "unload-module", aux_module)
+        wait_for(lambda: find_sink("Smoke-C") is None, "the assigned output to disconnect")
+        wait_for(lambda: routed_to("Smoke-Playback-C", speaker), "the stream back on the default output")
+        watcher.scan(late, policy)
+        if not routed_to("Smoke-Playback-C", speaker):
+            raise routing.RoutingError("Automatic routing moved the stream while its output was disconnected.")
+        assert_bystanders("after its assigned output disconnected")
+        print("PASS: automatic routing left the stream alone while its assigned output was disconnected.")
+
+        routing.run("pactl", "load-module", "module-null-sink", "sink_name=smoke_C",
+                    "sink_properties=device.description=Smoke-C")
+        aux = wait_for(lambda: find_sink("Smoke-C"), "the assigned output to reconnect")
+        if not watcher.scan(late, policy):
+            raise routing.RoutingError("Automatic routing did not report the reconnected output.")
+        wait_for(lambda: routed_to("Smoke-Playback-C", aux), "the stream on the reconnected output")
+        assert_bystanders("after its assigned output reconnected")
+        print("PASS: automatic routing moved the stream again after its assigned output reconnected.")
 
 
 def main():
