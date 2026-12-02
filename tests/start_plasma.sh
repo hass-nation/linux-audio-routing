@@ -31,7 +31,7 @@ done
 sleep 1
 if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] || ! kill -0 "$compositor" 2>/dev/null; then
     cat "$XDG_RUNTIME_DIR/kwin.log" >&2
-    echo 'Virtual KWin unavailable. Starting Plasma on Xvfb for the tray protocol check.' >&2
+    echo 'WARNING: virtual KWin unavailable. Falling back to Xvfb: this run is the X11 tray protocol check, not Wayland.' >&2
     unset WAYLAND_DISPLAY
     export XDG_SESSION_TYPE=x11 QT_QPA_PLATFORM=xcb DISPLAY=:66
     Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp > "$XDG_RUNTIME_DIR/xvfb.log" 2>&1 &
@@ -49,6 +49,7 @@ else
     export QT_QPA_PLATFORM=wayland
 fi
 
+echo "PLASMA_TEST_SESSION=$XDG_SESSION_TYPE PLASMA_TEST_QPA=$QT_QPA_PLATFORM"
 echo "Testing Plasma on $XDG_SESSION_TYPE."
 export QT_QUICK_BACKEND=software
 dbus-update-activation-environment --all
@@ -71,6 +72,7 @@ for attempt in {1..120}; do
     if gdbus call --session --timeout 1 --dest "$watcher" --object-path /StatusNotifierWatcher \
         --method org.freedesktop.DBus.Properties.Get "$watcher" IsStatusNotifierHostRegistered 2>/dev/null |
         grep -q true; then
+        echo 'PLASMA_TRAY_HOST=registered'
         echo 'Plasma is hosting StatusNotifier items.'
         if python3 /work/tests/plasma_tray.py; then exit 0; fi
         break

@@ -11,7 +11,7 @@ sudo dnf install ./linux-audio-routing-*.rpm
 linux-audio-routing
 ```
 
-The release includes a short GIF of a live routing preset. The Fedora package is verified in a clean container with virtual audio outputs. Tray interaction in a full KDE Plasma desktop remains to be checked.
+The release includes a short GIF of a live routing preset. The Fedora package is verified in a clean container with virtual audio outputs. The installed tray icon and menu are exercised in a virtual KDE Plasma 6 session on Wayland; a physical desktop and physical audio hardware are not part of that check.
 
 Install PySide6 and the PipeWire and WirePlumber command-line tools. On Ubuntu 26.04:
 
@@ -64,7 +64,7 @@ Install PipeWire, WirePlumber, PipeWire's PulseAudio compatibility service, `pac
 dbus-run-session -- python3 smoke_pipewire.py
 ```
 
-The smoke test starts a private PipeWire session with two virtual outputs and two silent playback streams. It verifies that volume and mute affect only the selected stream, then moves that stream to the second output and back. After each move it checks that the other stream and default output stay put. GitHub Actions also exercises the Qt widgets offscreen with `QT_QPA_PLATFORM=offscreen python3 -m unittest -v check_mixer`. Physical audio hardware and a running desktop are unnecessary for these tests.
+The smoke test starts a private PipeWire session with virtual outputs and silent playback streams. It verifies that volume and mute affect only the selected stream, then moves that stream between outputs and back, checking after each move that the other streams and the default output stay put. It also exercises automatic routing: playback that starts after the setting is enabled, manual overrides surviving ordinary scans, and an assigned output that disconnects and reconnects. GitHub Actions also exercises the Qt widgets offscreen with `QT_QPA_PLATFORM=offscreen python3 -m unittest -v check_mixer`. Physical audio hardware and a running desktop are unnecessary for these tests.
 
 ## Manual desktop check
 

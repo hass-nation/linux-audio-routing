@@ -1,5 +1,6 @@
 """Exercise the installed mixer through Plasma's StatusNotifier protocol."""
 
+import os
 import re
 import subprocess
 import sys
@@ -60,6 +61,7 @@ def check_tray(app, mixer):
         return None
 
     destination, path = wait_for(find_item, "Plasma to register the mixer tray item")
+    print("PASS: Plasma registered the mixer's StatusNotifier item.", flush=True)
 
     mixer.show()
     if not mixer.isVisible() or not mixer.tray.isVisible():
@@ -69,11 +71,12 @@ def check_tray(app, mixer):
     wait_for(lambda: not mixer.isVisible(), "activation to hide the mixer")
     call(activate)
     wait_for(mixer.isVisible, "activation to reopen the mixer")
+    print("PASS: tray activation hid and reopened the mixer.", flush=True)
     mixer.close()
     wait_for(lambda: not mixer.isVisible() and mixer.tray.isVisible(), "closing to hide the window")
     call(activate)
     wait_for(mixer.isVisible, "the tray to reopen the closed window")
-    print("PASS: Plasma registered the tray and activation opened and hid the mixer.", flush=True)
+    print("PASS: closing the window kept the tray item and tray activation reopened it.", flush=True)
 
     menu = call(read_property(destination, path, ITEM, "Menu"))
     menu_path = re.search(r"'(/[^']+)'", menu)
@@ -90,6 +93,9 @@ def check_tray(app, mixer):
 def main():
     app = QApplication([])
     app.setApplicationName("Audio Mixer")
+    # Record the Qt platform actually used, so CI logs show whether this ran on Wayland.
+    print(f"MIXER_QPA_PLATFORM={app.platformName()} XDG_SESSION_TYPE={os.environ.get('XDG_SESSION_TYPE')}",
+          flush=True)
     mixer = Mixer(app)
     # The tray export must be exercised while Qt is dispatching desktop events.
     state = {"quit_requested": False, "quit_seen": False}

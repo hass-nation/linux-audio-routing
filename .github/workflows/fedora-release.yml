@@ -88,9 +88,11 @@ jobs:
             cat > /tmp/release-notes.md <<'EOF'
           Qt tray mixer for PipeWire with per-stream volume, mute, output selection, and saved routing presets.
 
+          This release adds opt-in automatic routing. Choose a preset under **Automatic routing** and the mixer applies it to apps that are already playing, to playback that starts later, and to an assigned output that disconnects and reconnects. It stays off until you choose a preset, remembers the choice after a restart, and keeps checking while the window is hidden in the tray. Moving a stream by hand takes precedence until playback restarts, the preset's output reconnects, or you pick another automatic preset.
+
           Install the Fedora 44 RPM with `sudo dnf install ./linux-audio-routing-*.rpm`, then open **Audio Mixer** from the application menu. See the GIF for a live preset applied to virtual outputs.
 
-          The RPM was installed and tested in a fresh Fedora 44 container. The Qt checks ran offscreen. Tray interaction in a full KDE Plasma desktop remains to be checked.
+          The RPM was built, installed, and tested in a fresh Fedora 44 container: the Qt checks ran offscreen, and the live PipeWire smoke test also covers automatic routing for playback that starts later, manual overrides, and a reconnecting output. The installed mixer's tray icon and menu were exercised in a virtual KDE Plasma 6 session on Wayland, including hiding and reopening the window and quitting from the tray menu. A physical desktop and physical audio hardware were not part of that check.
           EOF
             gh release create "v$version" dist/*.rpm dist/demo/*.gif \
               --target "$GITHUB_SHA" --title "Linux Audio Routing $version" \
