@@ -77,7 +77,8 @@ class Graph:
 def run(*command: str, timeout: float = 5.0, env=None) -> str:
     try:
         result = subprocess.run(
-            command, check=True, capture_output=True, encoding="utf-8", timeout=timeout, env=env
+            command, check=True, capture_output=True, encoding="utf-8", errors="replace",
+            timeout=timeout, env=env
         )
     except FileNotFoundError as exc:
         raise RoutingError(f"{command[0]} is missing. Check the required packages in the README.") from exc
