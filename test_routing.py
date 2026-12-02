@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -84,6 +85,10 @@ class RoutingTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as error:
             self.assertEqual(routing.main(["move", "50", "71"]), 1)
         self.assertIn("was not confirmed", error.getvalue())
+
+    def test_non_utf8_command_output_is_decoded_instead_of_crashing(self):
+        script = "import sys; sys.stdout.buffer.write(b'\\xff')"
+        self.assertEqual(routing.run(sys.executable, "-c", script), "\ufffd")
 
     def test_malformed_graph_has_a_readable_error(self):
         with self.assertRaisesRegex(routing.RoutingError, "Invalid PipeWire graph"):

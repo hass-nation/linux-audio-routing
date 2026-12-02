@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build the candidate Fedora 44 RPM
         run: |
           mkdir dist
@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 25
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Download the RPM built earlier in this run
         uses: actions/download-artifact@v4
         with:

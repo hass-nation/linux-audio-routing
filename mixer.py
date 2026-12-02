@@ -30,6 +30,8 @@ class AudioJob(QRunnable):
             data = mixer_audio.snapshot() if self.read_snapshot else None
         except (routing.RoutingError, OSError) as exc:
             self.completed.emit(None, str(exc), self.operation is not None)
+        except Exception as exc:  # Keep the poller running even if a command misbehaves.
+            self.completed.emit(None, f"Unexpected error: {exc}", self.operation is not None)
         else:
             self.completed.emit(data, message or "", self.operation is not None)
 
