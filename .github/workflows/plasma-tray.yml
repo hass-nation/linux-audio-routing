@@ -9,7 +9,8 @@ on:
       - 'tests/start_plasma.sh'
       - 'packaging/**'
   # A pull request is checked when it touches any workflow, while a push only
-  # needs this file; both also watch the packaging and tray test inputs.
+  # needs this file; both also watch the packaging and tray test inputs. There
+  # is no `branches:` scope here, so a pull request against any branch is checked.
   pull_request:
     paths:
       - '.github/workflows/**'

@@ -5,34 +5,66 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent
 MODULES = ("graph_watch.py", "mixer.py", "mixer_audio.py", "presets.py", "routing.py")
+TRAY_WORKFLOW = ROOT / ".github/workflows/plasma-tray.yml"
 LISTINGS = (
     ROOT / "packaging/linux-audio-routing.spec",
-    ROOT / ".github/workflows/plasma-tray.yml",
+    TRAY_WORKFLOW,
     ROOT / ".github/workflows/fedora-release.yml",
 )
-TRAY_WORKFLOW = ROOT / ".github/workflows/plasma-tray.yml"
 # Paths whose changes must start the tray workflow, so a broken package or test
-# script is caught on the pull request instead of after it reaches main.
-TRAY_PATHS = ("packaging/**", "tests/plasma_tray.py", "tests/start_plasma.sh")
+# script is caught on the pull request instead of after it reaches main. A push
+# only needs this workflow file; a pull request is checked for any workflow.
+TRAY_PATHS = {
+    "push": (".github/workflows/plasma-tray.yml", "tests/plasma_tray.py",
+             "tests/start_plasma.sh", "packaging/**"),
+    "pull_request": (".github/workflows/**", "tests/plasma_tray.py",
+                     "tests/start_plasma.sh", "packaging/**"),
+}
+
+
+def key_of(line):
+    """Return the mapping key of a `key:` or `key: value` line, quoted or not."""
+    stripped = line.strip()
+    if not stripped or stripped.startswith(("#", "- ")):
+        return None
+    name, separator, _ = stripped.partition(":")
+    return name.strip().strip("'\"") if separator else None
+
+
+def nested(lines, header, indent):
+    """Return the lines below a header, stopping at the next sibling or parent."""
+    block = []
+    for line in lines[header + 1:]:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and len(line) - len(line.lstrip()) <= indent:
+            break
+        block.append(line)
+    return block
 
 
 def trigger_paths(text, event):
-    """Return the path entries of one `on:` block, without needing a YAML parser."""
+    """Return the `paths:` entries of one `on:` event, without a YAML parser.
+
+    None means the event has no `paths:` filter. `paths-ignore:` or no filter at
+    all would change when the workflow runs, so callers must not accept it.
+    """
     lines = text.splitlines()
-    start = next(index for index, line in enumerate(lines) if line.rstrip() == "on:")
-    end = next(index for index in range(start + 1, len(lines))
-               if lines[index] and not lines[index].startswith(" "))
-    section = lines[start:end]
-    header = f"  {event}:"
-    if header not in section:
-        return []
-    paths = []
-    for line in section[section.index(header) + 1:]:
-        if line and not line.startswith("    "):
-            break
-        if line.strip().startswith("- "):
-            paths.append(line.strip()[2:].strip("'\""))
-    return paths
+    on_index = next((index for index, line in enumerate(lines) if key_of(line) == "on"), None)
+    if on_index is None:
+        return None
+    events = nested(lines, on_index, 0)
+    header = next((index for index, line in enumerate(events) if key_of(line) == event), None)
+    if header is None:
+        return None
+    block = nested(events, header, 2)
+    key = next((index for index, line in enumerate(block) if key_of(line) == "paths"), None)
+    if key is None:
+        return None
+    inline = block[key].strip().partition(":")[2].strip()
+    if inline:
+        return [entry.strip().strip("'\"") for entry in inline.strip("[]").split(",") if entry.strip()]
+    return [line.strip()[2:].strip("'\"") for line in nested(block, key, 4)
+            if line.strip().startswith("- ")]
 
 
 class PackagingTests(unittest.TestCase):
@@ -50,13 +82,9 @@ class PackagingTests(unittest.TestCase):
 
     def test_the_tray_workflow_starts_for_packaging_and_test_changes(self):
         text = TRAY_WORKFLOW.read_text()
-        for event in ("push", "pull_request"):
+        for event, expected in TRAY_PATHS.items():
             paths = trigger_paths(text, event)
-            with self.subTest(event=event):
-                self.assertTrue(paths, f"the workflow has no paths for {event}")
-            for path in TRAY_PATHS:
+            self.assertIsNotNone(paths, f"the workflow has no `paths:` filter for {event}")
+            for path in expected:
                 with self.subTest(event=event, path=path):
                     self.assertIn(path, paths)
-            with self.subTest(event=event, path=".github/workflows/"):
-                self.assertTrue(any(entry.startswith(".github/workflows/") for entry in paths),
-                                f"{event} does not watch the workflow files: {paths}")
