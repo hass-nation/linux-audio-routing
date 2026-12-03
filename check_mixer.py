@@ -2,7 +2,7 @@
 
 import unittest
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
@@ -53,19 +53,44 @@ class MixerChecks(unittest.TestCase):
         window.render_rows((), [])
         self.assertEqual(window.rows, {})
 
-    def test_shutdown_stops_the_poller_and_finishes_running_jobs(self):
+    def test_shutdown_waits_for_a_job_that_is_still_running(self):
         window = Mixer(self.app)
-        started, release = Event(), Event()
+        started, finished, draining = Event(), Event(), Event()
+        release = Event()
 
         def blocking_job():
             started.set()
-            release.wait(5)
-            return "done"
+            try:
+                release.wait(5)
+            finally:
+                finished.set()
+
+        # Watch for the moment shutdown starts draining instead of racing it
+        # with a sleep, so the release below cannot happen too early.
+        wait_for_done = window.pool.waitForDone
+
+        def record_drain(*args):
+            draining.set()
+            return wait_for_done(*args)
+
+        window.pool.waitForDone = record_drain
+
+        def release_once_draining():
+            draining.wait(5)  # Bounded, so a broken shutdown cannot hang the run.
+            release.set()
 
         window.submit(blocking_job, read_snapshot=False)
         self.assertTrue(started.wait(5), "the queued job did not start")
-        release.set()
-        window.shutdown()
+        releaser = Thread(target=release_once_draining, daemon=True)
+        releaser.start()
+        try:
+            self.assertFalse(finished.is_set(), "the worker finished before shutdown started")
+            window.shutdown()
+            self.assertTrue(draining.is_set(), "shutdown never waited for the pool")
+            self.assertTrue(finished.is_set(), "shutdown returned before the running job finished")
+        finally:
+            release.set()
+            releaser.join(5)
         self.assertFalse(window.poller.isActive())
         self.assertEqual(window.pool.activeThreadCount(), 0)
 
