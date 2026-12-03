@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSlider, QStyle, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
+import graph_watch
 import mixer_audio
 import presets
 import routing
@@ -30,7 +31,7 @@ class AudioJob(QRunnable):
             data = mixer_audio.snapshot() if self.read_snapshot else None
         except (routing.RoutingError, OSError) as exc:
             self.completed.emit(None, str(exc), self.operation is not None)
-        except Exception as exc:  # Keep the poller running even if a command misbehaves.
+        except Exception as exc:  # Keep the watcher running even if a command misbehaves.
             self.completed.emit(None, f"Unexpected error: {exc}", self.operation is not None)
         else:
             self.completed.emit(data, message or "", self.operation is not None)
@@ -187,7 +188,7 @@ class PresetEditor(QDialog):
 class Mixer(QWidget):
     completed = Signal(object, str, bool)
 
-    def __init__(self, app, store=None, settings=None):
+    def __init__(self, app, store=None, settings=None, *, watch=True):
         super().__init__()
         self.setWindowTitle("Audio Mixer")
         self.resize(360, 460)
@@ -200,6 +201,7 @@ class Mixer(QWidget):
         self.auto_policy = Event()
         self.action_message = ""
         self.pending = 0
+        self.refresh_pending = False
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self.completed.connect(self.apply_result, Qt.ConnectionType.QueuedConnection)
@@ -256,9 +258,10 @@ class Mixer(QWidget):
             app.setQuitOnLastWindowClosed(False)
             self.tray.show()
 
-        self.poller = QTimer(self, interval=1000)
-        self.poller.timeout.connect(self.refresh)
-        self.poller.start()
+        self.watch = graph_watch.GraphWatch(self)
+        self.watch.changed.connect(self.refresh)
+        if watch:
+            self.watch.start()
 
     def load_presets(self):
         try:
@@ -331,10 +334,14 @@ class Mixer(QWidget):
             event.ignore()
             self.hide()
         else:
+            self.watch.stop()
             event.accept()
 
     def refresh(self):
         if self.pending:
+            # The running job may predate the change that triggered this call;
+            # remember it so the next snapshot is taken after that job finishes.
+            self.refresh_pending = True
             return
         preset = self.auto_preset.currentData()
         if preset is not None:
@@ -348,6 +355,12 @@ class Mixer(QWidget):
 
     def apply_result(self, data, message, mutated):
         self.pending -= 1
+        self.show_result(data, message, mutated)
+        if self.refresh_pending and not self.pending:
+            self.refresh_pending = False
+            self.refresh()
+
+    def show_result(self, data, message, mutated):
         if data is None:
             if not message:
                 return

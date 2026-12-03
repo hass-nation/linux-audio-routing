@@ -1,5 +1,7 @@
 """Exercise the mixer widgets without a desktop or sound server."""
 
+import sys
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +11,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 import mixer_audio
+from graph_watch import GraphWatch
 from mixer import Mixer, PresetEditor, StreamRow
 from presets import Assignment, Preset, PresetStore
 from routing import Node, PLAYBACK, SINK
@@ -41,7 +44,7 @@ class MixerChecks(unittest.TestCase):
         self.assertEqual(dispatch.call_args.args[0].args, (self.app_node, self.headset))
 
     def test_mixer_updates_existing_widgets_and_removes_gone_streams(self):
-        window = Mixer(self.app)
+        window = Mixer(self.app, watch=False)
         window.render_rows((self.speakers,), [mixer_audio.Playback(self.app_node, frozenset({2}), 20)])
         row = window.rows[self.app_node]
         window.render_rows((self.headset,), [mixer_audio.Playback(self.app_node, frozenset({3}), 50, True)])
@@ -57,7 +60,7 @@ class MixerChecks(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             store = PresetStore(Path(temporary) / "presets.json")
             store.save(original)
-            window = Mixer(self.app, store)
+            window = Mixer(self.app, store, watch=False)
             editor = PresetEditor(window, store, [], (), original)
             self.assertEqual(editor.choices["app:game"][1].currentText(), "Headset (disconnected)")
             editor.name.setText("Headphones")
@@ -74,7 +77,7 @@ class MixerChecks(unittest.TestCase):
             store = PresetStore(root / "presets.json")
             store.save(preset)
             settings = QSettings(str(root / "mixer.ini"), QSettings.Format.IniFormat)
-            window = Mixer(self.app, store, settings)
+            window = Mixer(self.app, store, settings, watch=False)
             window.submit = Mock()
             window.refresh()
             window.submit.assert_not_called()
@@ -85,12 +88,100 @@ class MixerChecks(unittest.TestCase):
             self.assertEqual(task.args[0], preset)
             self.assertFalse(read_snapshot)
             settings.sync()
-            reopened = Mixer(self.app, store, QSettings(settings.fileName(), QSettings.Format.IniFormat))
+            reopened = Mixer(self.app, store, QSettings(settings.fileName(), QSettings.Format.IniFormat),
+                             watch=False)
             self.assertEqual(reopened.auto_preset.currentData(), preset)
 
             window.auto_preset.setCurrentIndex(0)
             self.assertTrue(task.args[1].is_set())
             self.assertEqual(settings.value("autoPreset"), "")
+
+    def settle(self, predicate, timeout=2000):
+        """Process Qt events until predicate() holds or the timeout expires."""
+        deadline = time.monotonic() + timeout / 1000
+        while time.monotonic() < deadline:
+            self.app.processEvents()
+            if predicate():
+                return True
+            time.sleep(0.005)
+        return predicate()
+
+    def test_graph_watch_coalesces_a_burst_into_one_change_and_stops(self):
+        script = ("import time\n"
+                  "for _ in range(4):\n"
+                  "    print('Event', flush=True)\n"
+                  "    time.sleep(0.01)\n"
+                  "time.sleep(30)\n")
+        watch = GraphWatch(None, (sys.executable, "-c", script), interval=60,
+                           fallback=900, start_timeout=900, restart=60000)
+        changes = []
+        watch.changed.connect(lambda: changes.append(time.monotonic()))
+        watch.start()
+        self.assertTrue(self.settle(lambda: watch.active))
+        self.assertTrue(self.settle(lambda: len(changes) == 1))
+        self.settle(lambda: False, 300)
+        self.assertEqual(len(changes), 1)
+        started = time.monotonic()
+        watch.stop()
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertFalse(watch.active)
+        self.assertFalse(watch.polling)
+
+    def test_graph_watch_does_not_starve_a_steady_stream_of_events(self):
+        script = ("import time\n"
+                  "for _ in range(60):\n"
+                  "    print('Event', flush=True)\n"
+                  "    time.sleep(0.02)\n"
+                  "time.sleep(30)\n")
+        watch = GraphWatch(None, (sys.executable, "-c", script), interval=60,
+                           fallback=900, start_timeout=900, restart=60000)
+        changes = []
+        watch.changed.connect(lambda: changes.append(time.monotonic()))
+        watch.start()
+        self.assertTrue(self.settle(lambda: len(changes) >= 3, 1500))
+        watch.stop()
+
+    def test_graph_watch_polls_when_the_subscription_is_missing(self):
+        watch = GraphWatch(None, ("/nonexistent/audio-routing-subscribe",),
+                           interval=60, fallback=40, start_timeout=500, restart=60000)
+        changes = []
+        watch.changed.connect(lambda: changes.append(time.monotonic()))
+        watch.start()
+        self.assertTrue(self.settle(lambda: watch.polling))
+        self.assertFalse(watch.active)
+        self.assertTrue(self.settle(lambda: len(changes) >= 3))
+        watch.stop()
+        settled = len(changes)
+        self.settle(lambda: False, 200)
+        self.assertEqual(len(changes), settled)
+        self.assertFalse(watch.polling)
+
+    def test_a_change_during_a_refresh_is_applied_after_it_finishes(self):
+        with TemporaryDirectory() as temporary:
+            window = Mixer(self.app, PresetStore(Path(temporary) / "presets.json"), watch=False)
+            window.show()
+            window.submit = Mock(side_effect=lambda *_: setattr(window, "pending", window.pending + 1))
+            window.refresh()
+            self.assertEqual(window.submit.call_count, 1)
+
+            # A stream starts while that snapshot job is still running.
+            window.watch.changed.emit()
+            self.assertEqual(window.submit.call_count, 1)
+
+            window.apply_result(((), []), "", False)
+            self.assertEqual(window.submit.call_count, 2)
+            window.apply_result(((), []), "", False)
+            self.assertEqual(window.submit.call_count, 2)
+            window.close()
+
+    def test_mixer_refreshes_when_the_watch_reports_a_change(self):
+        with TemporaryDirectory() as temporary:
+            window = Mixer(self.app, PresetStore(Path(temporary) / "presets.json"), watch=False)
+            window.submit = Mock()
+            window.show()
+            window.watch.changed.emit()
+            self.assertEqual(window.submit.call_count, 1)
+            window.close()
 
 
 if __name__ == "__main__":

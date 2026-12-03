@@ -14,7 +14,7 @@ def capture(store, frame, message):
     directory = Path(os.environ["AUDIO_ROUTING_DEMO_DIR"])
     app = QApplication.instance() or QApplication([])
     window = Mixer(app, store)
-    window.poller.stop()
+    window.watch.stop()
     window.resize(440, 400)
     window.render_rows(*mixer_audio.snapshot())
     window.status.setText(message)
