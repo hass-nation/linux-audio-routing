@@ -32,9 +32,17 @@ dump_logs() {
 }
 
 # KWin takes its render device from a DRM render node or /dev/udmabuf. Without
-# either it quits at startup, so record what this container actually provides.
+# either it quits at startup, so record what this container actually provides
+# and whether the unprivileged tester account may open it.
 render_sources=$(ls -1 /dev/dri/renderD* /dev/udmabuf 2>/dev/null | tr '\n' ' ' || true)
 echo "PLASMA_RENDER_SOURCES=${render_sources:-none}"
+for candidate in $render_sources; do
+    if python3 -c 'import os, sys; os.close(os.open(sys.argv[1], os.O_RDWR))' "$candidate" 2>/dev/null; then
+        echo "PLASMA_RENDER_OPEN=$candidate:ok"
+    else
+        echo "PLASMA_RENDER_OPEN=$candidate:denied"
+    fi
+done
 
 /usr/local/libexec/audio-routing-ci/kwin_wayland --virtual --socket "$WAYLAND_DISPLAY" --no-lockscreen --no-global-shortcuts \
     > "$XDG_RUNTIME_DIR/kwin.log" 2>&1 &
@@ -56,9 +64,9 @@ if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] || ! kill -0 "$compositor" 2>/
     exit 1
 fi
 
-# KWin creates its socket before it starts compositing. Wait for either the
-# compositing backend or the process itself to settle, and never announce a
-# session that Plasma cannot use.
+# KWin creates its socket and accepts clients before it starts compositing, and
+# a session that never composites only survives until KWin notices. Wait for the
+# compositing backend itself so a session Plasma cannot use is never announced.
 for attempt in {1..40}; do
     kill -0 "$compositor" 2>/dev/null || break
     grep -q 'OpenGL compositing has been successfully initialized' "$XDG_RUNTIME_DIR/kwin.log" && break
@@ -71,6 +79,18 @@ if ! kill -0 "$compositor" 2>/dev/null; then
     dump_logs
     exit 1
 fi
+if ! grep -q 'OpenGL compositing has been successfully initialized' "$XDG_RUNTIME_DIR/kwin.log"; then
+    echo 'PLASMA_COMPOSITOR=no-compositing' >&2
+    if grep -q 'Found no render device' "$XDG_RUNTIME_DIR/kwin.log"; then
+        echo 'PLASMA_COMPOSITOR_REASON=no-render-device' >&2
+    else
+        echo 'PLASMA_COMPOSITOR_REASON=compositing-not-ready' >&2
+    fi
+    echo 'The virtual KWin session is not compositing, so Plasma cannot host the tray.' >&2
+    dump_logs
+    exit 1
+fi
+echo 'PLASMA_COMPOSITOR_GL=initialized'
 export QT_QPA_PLATFORM=wayland
 
 # A compositor that cannot serve a client cannot host Plasma either.

@@ -87,6 +87,11 @@ jobs:
             echo "Installed candidate RPM version: $installed (spec expects: $expected)"
             test "$installed" = "$expected"
             useradd -m tester
+            # The passed-through render device keeps its host, root-only mode, and
+            # the tray check runs as the unprivileged tester account.
+            for device in /dev/udmabuf /dev/dri/renderD*; do
+              if [[ -e $device ]]; then chmod 0666 "$device"; fi
+            done
             # Fedora enables realtime scheduling on the system binary. The virtual
             # compositor needs no file capabilities inside this test container.
             install -D -m 0755 /usr/bin/kwin_wayland /usr/local/libexec/audio-routing-ci/kwin_wayland
