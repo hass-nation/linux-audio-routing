@@ -156,6 +156,24 @@ class MixerChecks(unittest.TestCase):
         self.assertEqual(len(changes), settled)
         self.assertFalse(watch.polling)
 
+    def test_a_change_during_a_refresh_is_applied_after_it_finishes(self):
+        with TemporaryDirectory() as temporary:
+            window = Mixer(self.app, PresetStore(Path(temporary) / "presets.json"), watch=False)
+            window.show()
+            window.submit = Mock(side_effect=lambda *_: setattr(window, "pending", window.pending + 1))
+            window.refresh()
+            self.assertEqual(window.submit.call_count, 1)
+
+            # A stream starts while that snapshot job is still running.
+            window.watch.changed.emit()
+            self.assertEqual(window.submit.call_count, 1)
+
+            window.apply_result(((), []), "", False)
+            self.assertEqual(window.submit.call_count, 2)
+            window.apply_result(((), []), "", False)
+            self.assertEqual(window.submit.call_count, 2)
+            window.close()
+
     def test_mixer_refreshes_when_the_watch_reports_a_change(self):
         with TemporaryDirectory() as temporary:
             window = Mixer(self.app, PresetStore(Path(temporary) / "presets.json"), watch=False)
