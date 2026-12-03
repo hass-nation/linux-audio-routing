@@ -262,6 +262,7 @@ class Mixer(QWidget):
         self.watch.changed.connect(self.refresh)
         if watch:
             self.watch.start()
+        app.aboutToQuit.connect(self.shutdown)
 
     def load_presets(self):
         try:
@@ -336,6 +337,19 @@ class Mixer(QWidget):
         else:
             self.watch.stop()
             event.accept()
+
+    def shutdown(self):
+        """Finish background work before Qt deletes the window the jobs report to.
+
+        Quitting from the tray calls QApplication.quit() and never passes through
+        closeEvent, so a job still running in the pool would emit its completion
+        into an already destroyed receiver.
+        """
+        self.watch.stop()
+        for row in self.rows.values():
+            row.volume_timer.stop()
+        self.pool.clear()
+        self.pool.waitForDone()
 
     def refresh(self):
         if self.pending:
