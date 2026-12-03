@@ -10,8 +10,10 @@ on:
       - 'packaging/**'
   pull_request:
     paths:
-      - 'packaging/**'
       - '.github/workflows/**'
+      - 'tests/plasma_tray.py'
+      - 'tests/start_plasma.sh'
+      - 'packaging/**'
   workflow_dispatch:
 
 permissions:
