@@ -30,7 +30,7 @@ jobs:
               version=$(awk "/^Version:/ { print \$2 }" packaging/linux-audio-routing.spec)
               tar -czf "/root/rpmbuild/SOURCES/linux-audio-routing-$version.tar.gz" \
                 --transform="s,^,linux-audio-routing-$version/," \
-                LICENSE README.md mixer.py mixer_audio.py presets.py routing.py packaging
+                LICENSE README.md graph_watch.py mixer.py mixer_audio.py presets.py routing.py packaging
               rpmbuild -bb packaging/linux-audio-routing.spec
               cp /root/rpmbuild/RPMS/noarch/linux-audio-routing-*.rpm /dist/
             '
