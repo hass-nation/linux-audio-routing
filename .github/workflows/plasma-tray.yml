@@ -63,14 +63,15 @@ jobs:
           sha256sum -c SHA256SUMS
       - name: Exercise the installed tray in a virtual KDE Plasma session
         run: |
-          docker run --rm -v "$PWD:/work:ro" registry.fedoraproject.org/fedora:44 bash -euc '
+          docker run --rm -v "$PWD:/work:ro" -v "$PWD/dist:/dist" registry.fedoraproject.org/fedora:44 bash -euc '
+            set -o pipefail
             archive=https://dl.fedoraproject.org/pub/fedora/linux
             dnf --setopt=install_weak_deps=False --setopt=max_parallel_downloads=20 \
               --setopt=timeout=25 --setopt=retries=2 --disable-repo=fedora-cisco-openh264 \
               --setopt=fedora.metalink= --setopt="fedora.baseurl=$archive/releases/44/Everything/x86_64/os/" \
               --setopt=updates.metalink= --setopt="updates.baseurl=$archive/updates/44/Everything/x86_64/" \
               -y install /work/dist/*.rpm \
-              plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers xorg-x11-server-Xvfb \
+              plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers \
               /usr/bin/dbus-run-session /usr/bin/dbus-update-activation-environment \
               /usr/bin/gdbus shadow-utils util-linux
             expected=$(awk "/^Version:/ { print \$2 }" /work/packaging/linux-audio-routing.spec)
@@ -81,5 +82,26 @@ jobs:
             # Fedora enables realtime scheduling on the system binary. The virtual
             # compositor needs no file capabilities inside this test container.
             install -D -m 0755 /usr/bin/kwin_wayland /usr/local/libexec/audio-routing-ci/kwin_wayland
-            runuser -u tester -- dbus-run-session -- bash /work/tests/start_plasma.sh
+            runuser -u tester -- dbus-run-session -- bash /work/tests/start_plasma.sh 2>&1 | tee /dist/tray.log
           '
+      - name: Require a Wayland session and all four tray checks
+        if: always()
+        run: |
+          set -euo pipefail
+          log=dist/tray.log
+          required=(
+            'PLASMA_TEST_SESSION=wayland'
+            'PLASMA_TEST_QPA=wayland'
+            'PLASMA_TRAY_HOST=registered'
+            'MIXER_QPA_PLATFORM=wayland'
+            "PASS: Plasma registered the mixer's StatusNotifier item."
+            'PASS: tray activation hid and reopened the mixer.'
+            'PASS: closing the window kept the tray item and tray activation reopened it.'
+            "PASS: the registered tray menu's Quit action exited the mixer."
+          )
+          for marker in "${required[@]}"; do
+            if ! grep -qF -- "$marker" "$log"; then
+              echo "::error::the virtual Plasma run did not report: $marker"
+              exit 1
+            fi
+          done
