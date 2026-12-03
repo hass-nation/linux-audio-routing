@@ -165,3 +165,4 @@ echo "PLASMA_TRAY_HOST=not-registered ($tray_reason)" >&2
 echo 'Plasma never reported a registered StatusNotifier host.' >&2
 dump_logs
 exit 1
+
