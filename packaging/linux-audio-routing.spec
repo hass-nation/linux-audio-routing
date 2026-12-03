@@ -25,7 +25,8 @@ Save and apply named output assignments for multiple applications.
 
 %install
 install -d %{buildroot}%{_datadir}/%{name}
-install -m 0644 mixer.py mixer_audio.py presets.py routing.py %{buildroot}%{_datadir}/%{name}/
+install -m 0644 graph_watch.py mixer.py mixer_audio.py presets.py routing.py \
+    %{buildroot}%{_datadir}/%{name}/
 install -Dpm 0755 packaging/linux-audio-routing %{buildroot}%{_bindir}/%{name}
 install -Dpm 0644 packaging/io.github.hass_nation.LinuxAudioRouting.desktop \
     %{buildroot}%{_datadir}/applications/io.github.hass_nation.LinuxAudioRouting.desktop
