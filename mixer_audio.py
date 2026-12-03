@@ -15,6 +15,11 @@ class Playback:
     muted: bool = False
 
 
+# Playback node ID to object.serial, as of the most recent snapshot. Volume and
+# mute writes check this instead of reading the whole graph again.
+_serials: dict[int, int] = {}
+
+
 def wpctl(operation, node_id, *arguments):
     return routing.run("wpctl", operation, str(node_id), *arguments,
                        timeout=2, env={**os.environ, "LC_ALL": "C"})
@@ -29,7 +34,12 @@ def volume_status(node_id):
 
 
 def snapshot():
+    global _serials
     graph = routing.read_graph()
+    # Rebinding one dictionary is safe to read from another thread, and the
+    # worker thread that runs these jobs is the only writer.
+    _serials = {node.id: node.serial for node in graph.nodes.values()
+                if node.media_class == routing.PLAYBACK}
     outputs = tuple(sorted((n for n in graph.nodes.values() if n.media_class == routing.SINK),
                            key=lambda node: (node.label.casefold(), node.id)))
     streams = sorted((n for n in graph.nodes.values() if n.media_class == routing.PLAYBACK),
@@ -46,8 +56,17 @@ def snapshot():
 
 
 def control(node, operation, value):
-    current = routing.read_graph().require_node(node.id, routing.PLAYBACK, "playback stream")
-    if current.serial != node.serial:
+    """Write to a playback node, checking the ID still names the same stream.
+
+    The serial comes from the snapshot the caller was handed, so a slider tick
+    costs one wpctl call instead of a pw-dump plus wpctl. A newer snapshot that
+    saw this ID reused by another stream rejects the write, and a caller that
+    never took a snapshot still gets the old strict read.
+    """
+    serial = _serials.get(node.id)
+    if serial is None:
+        serial = routing.read_graph().require_node(node.id, routing.PLAYBACK, "playback stream").serial
+    if serial != node.serial:
         raise routing.RoutingError("The playback stream changed. Select it again from the refreshed list.")
     wpctl(operation, node.id, value)
 
