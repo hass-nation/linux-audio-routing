@@ -5,7 +5,10 @@ export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR=$(mktemp -d)
 export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=KDE XDG_SESSION_TYPE=wayland
 export KDE_FULL_SESSION=true KDE_SESSION_VERSION=6
-export LIBGL_ALWAYS_SOFTWARE=1 QT_FORCE_STDERR_LOGGING=1
+# Do not set LIBGL_ALWAYS_SOFTWARE: mesa refuses to force software rendering
+# for the device KWin selects explicitly from /dev/udmabuf, and that device is
+# the llvmpipe software renderer anyway.
+export QT_FORCE_STDERR_LOGGING=1
 export WAYLAND_DISPLAY=plasma-test
 export PYTHONPATH=/usr/share/linux-audio-routing
 # KWin 6.8 has no QPainter fallback: a Wayland session only starts when it can

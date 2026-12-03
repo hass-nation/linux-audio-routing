@@ -79,7 +79,7 @@ jobs:
               --setopt=fedora.metalink= --setopt="fedora.baseurl=$archive/releases/44/Everything/x86_64/os/" \
               --setopt=updates.metalink= --setopt="updates.baseurl=$archive/updates/44/Everything/x86_64/" \
               -y install /work/dist/*.rpm \
-              plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers \
+              plasma-workspace plasma-desktop /usr/bin/kwin_wayland mesa-dri-drivers mesa-libGLES \
               /usr/bin/dbus-run-session /usr/bin/dbus-update-activation-environment \
               /usr/bin/gdbus shadow-utils util-linux
             expected=$(awk "/^Version:/ { print \$2 }" /work/packaging/linux-audio-routing.spec)
