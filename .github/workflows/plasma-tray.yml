@@ -8,6 +8,8 @@ on:
       - 'tests/plasma_tray.py'
       - 'tests/start_plasma.sh'
       - 'packaging/**'
+  # A pull request is checked when it touches any workflow, while a push only
+  # needs this file; both also watch the packaging and tray test inputs.
   pull_request:
     paths:
       - '.github/workflows/**'
