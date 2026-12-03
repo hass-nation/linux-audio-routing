@@ -2,6 +2,7 @@
 
 import unittest
 from pathlib import Path
+from threading import Event
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
@@ -51,6 +52,22 @@ class MixerChecks(unittest.TestCase):
         self.assertEqual(row.mute.text(), "Unmute")
         window.render_rows((), [])
         self.assertEqual(window.rows, {})
+
+    def test_shutdown_stops_the_poller_and_finishes_running_jobs(self):
+        window = Mixer(self.app)
+        started, release = Event(), Event()
+
+        def blocking_job():
+            started.set()
+            release.wait(5)
+            return "done"
+
+        window.submit(blocking_job, read_snapshot=False)
+        self.assertTrue(started.wait(5), "the queued job did not start")
+        release.set()
+        window.shutdown()
+        self.assertFalse(window.poller.isActive())
+        self.assertEqual(window.pool.activeThreadCount(), 0)
 
     def test_editor_keeps_disconnected_assignment_and_mixer_applies_selection(self):
         original = Preset("Work", (Assignment("app:game", "Game", "node.name:usb", "Headset"),))
