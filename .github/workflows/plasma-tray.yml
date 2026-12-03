@@ -63,7 +63,15 @@ jobs:
           sha256sum -c SHA256SUMS
       - name: Exercise the installed tray in a virtual KDE Plasma session
         run: |
-          docker run --rm -v "$PWD:/work:ro" -v "$PWD/dist:/dist" registry.fedoraproject.org/fedora:44 bash -euc '
+          # A container only sees the devices it is given, and KWin cannot
+          # composite a Wayland session without an OpenGL render device. Hand
+          # it the host's software render sources when they exist.
+          device_args=()
+          for device in /dev/udmabuf /dev/dri/renderD*; do
+            if [[ -e $device ]]; then device_args+=(--device "$device"); fi
+          done
+          echo "Host render devices passed to the container: ${device_args[*]:-none}"
+          docker run --rm "${device_args[@]}" -v "$PWD:/work:ro" -v "$PWD/dist:/dist" registry.fedoraproject.org/fedora:44 bash -euc '
             set -o pipefail
             archive=https://dl.fedoraproject.org/pub/fedora/linux
             dnf --setopt=install_weak_deps=False --setopt=max_parallel_downloads=20 \
