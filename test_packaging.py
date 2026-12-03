@@ -1,6 +1,7 @@
 """The RPM and the source tarball must carry every module the mixer imports."""
 
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -22,49 +23,27 @@ TRAY_PATHS = {
 }
 
 
-def key_of(line):
-    """Return the mapping key of a `key:` or `key: value` line, quoted or not."""
-    stripped = line.strip()
-    if not stripped or stripped.startswith(("#", "- ")):
-        return None
-    name, separator, _ = stripped.partition(":")
-    return name.strip().strip("'\"") if separator else None
+def event_block(text, event):
+    """Return the lines of one event under the top-level `on:` key.
 
-
-def nested(lines, header, indent):
-    """Return the lines below a header, stopping at the next sibling or parent."""
-    block = []
-    for line in lines[header + 1:]:
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#") and len(line) - len(line.lstrip()) <= indent:
-            break
-        block.append(line)
-    return block
-
-
-def trigger_paths(text, event):
-    """Return the `paths:` entries of one `on:` event, without a YAML parser.
-
-    None means the event has no `paths:` filter. `paths-ignore:` or no filter at
-    all would change when the workflow runs, so callers must not accept it.
+    The text is kept as written, so an inline list, a comment or a sequence
+    indented to the key's own column read the same as the more common layout.
     """
     lines = text.splitlines()
-    on_index = next((index for index, line in enumerate(lines) if key_of(line) == "on"), None)
-    if on_index is None:
-        return None
-    events = nested(lines, on_index, 0)
-    header = next((index for index, line in enumerate(events) if key_of(line) == event), None)
-    if header is None:
-        return None
-    block = nested(events, header, 2)
-    key = next((index for index, line in enumerate(block) if key_of(line) == "paths"), None)
-    if key is None:
-        return None
-    inline = block[key].strip().partition(":")[2].strip()
-    if inline:
-        return [entry.strip().strip("'\"") for entry in inline.strip("[]").split(",") if entry.strip()]
-    return [line.strip()[2:].strip("'\"") for line in nested(block, key, 4)
-            if line.strip().startswith("- ")]
+    start = next((index for index, line in enumerate(lines)
+                  if re.fullmatch(r"\s*['\"]?on['\"]?:\s*(#.*)?", line)), None)
+    if start is None:
+        return ""
+    block, current = [], None
+    for line in lines[start + 1:]:
+        if line and not line[0].isspace() and not line.lstrip().startswith("#"):
+            break
+        header = re.fullmatch(r"  ['\"]?([\w-]+)['\"]?:\s*(#.*)?", line)
+        if header:
+            current = header.group(1)
+        elif current == event:
+            block.append(line)
+    return "\n".join(block)
 
 
 class PackagingTests(unittest.TestCase):
@@ -83,8 +62,11 @@ class PackagingTests(unittest.TestCase):
     def test_the_tray_workflow_starts_for_packaging_and_test_changes(self):
         text = TRAY_WORKFLOW.read_text()
         for event, expected in TRAY_PATHS.items():
-            paths = trigger_paths(text, event)
-            self.assertIsNotNone(paths, f"the workflow has no `paths:` filter for {event}")
+            block = event_block(text, event)
+            with self.subTest(event=event):
+                self.assertTrue(block, f"the workflow has no `{event}:` block")
+                self.assertIn("paths:", block, f"`{event}` has no `paths:` filter")
+                self.assertNotIn("paths-ignore:", block, f"`{event}` ignores paths instead of filtering them")
             for path in expected:
                 with self.subTest(event=event, path=path):
-                    self.assertIn(path, paths)
+                    self.assertIn(path, block)
