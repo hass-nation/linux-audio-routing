@@ -1,4 +1,4 @@
-"""The RPM and the source tarball must carry every module the mixer imports."""
+"""Packaging and CI checks: every module ships, and tray changes are tested."""
 
 import pathlib
 import re
@@ -28,22 +28,38 @@ def event_block(text, event):
 
     The text is kept as written, so an inline list, a comment or a sequence
     indented to the key's own column read the same as the more common layout.
+    Comment lines are dropped, so a disabled entry cannot satisfy the check.
     """
     lines = text.splitlines()
     start = next((index for index, line in enumerate(lines)
                   if re.fullmatch(r"\s*['\"]?on['\"]?:\s*(#.*)?", line)), None)
     if start is None:
         return ""
-    block, current = [], None
+    block, current, indent = [], None, None
     for line in lines[start + 1:]:
         if line and not line[0].isspace() and not line.lstrip().startswith("#"):
             break
-        header = re.fullmatch(r"  ['\"]?([\w-]+)['\"]?:\s*(#.*)?", line)
-        if header:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        lead = len(line) - len(line.lstrip())
+        if indent is None:
+            indent = lead
+        header = re.fullmatch(r"\s*['\"]?([\w-]+)['\"]?:\s*(?:#.*)?", line)
+        if lead == indent and header:
             current = header.group(1)
         elif current == event:
             block.append(line)
     return "\n".join(block)
+
+
+def paths_listed(block):
+    """The path entries of a `paths:` block sequence or inline list."""
+    entries = set(re.findall(r"^\s*-\s*['\"]?([^'\"#\s]+)['\"]?", block, re.M))
+    for inline in re.findall(r"paths:\s*\[([^\]]*)\]", block):
+        entries.update(part.strip().strip("'\"")
+                       for part in inline.split(",") if part.strip())
+    return entries
 
 
 class PackagingTests(unittest.TestCase):
@@ -65,8 +81,11 @@ class PackagingTests(unittest.TestCase):
             block = event_block(text, event)
             with self.subTest(event=event):
                 self.assertTrue(block, f"the workflow has no `{event}:` block")
-                self.assertIn("paths:", block, f"`{event}` has no `paths:` filter")
-                self.assertNotIn("paths-ignore:", block, f"`{event}` ignores paths instead of filtering them")
+                self.assertRegex(block, r"(?m)^\s*paths:",
+                                 f"`{event}` has no `paths:` filter")
+                self.assertNotRegex(block, r"(?m)^\s*paths-ignore:",
+                                    f"`{event}` ignores paths instead of filtering them")
+            entries = paths_listed(block)
             for path in expected:
                 with self.subTest(event=event, path=path):
-                    self.assertIn(path, block)
+                    self.assertIn(path, entries, f"`{event}` does not list {path}")
